@@ -10,7 +10,7 @@
 #   3. docker compose up -d --build (a migração do banco roda sozinha);
 #   4. scripts/verificar.sh; passou, o commit vai para <home>/.atualizado.
 # Se uma falhar, para e não mexe nas seguintes: a do Leonardo serve de teste para a da Nathalia.
-# Não mexe no Paperless nem no cofre (projetos próprios, em paperless/ e cofre/): só avisa se mudaram.
+# Não mexe no Paperless (projeto próprio, em paperless/): só avisa se mudou.
 source "$(dirname "$0")/lib.sh"
 
 BASE="${ATUALIZAR_BASE:-/srv}"
@@ -67,8 +67,8 @@ for home in "${INSTANCIAS[@]}"; do
   ASSISTENTE_HOME="$home" bash "$app/scripts/verificar.sh" \
     || falha "$nome: verificar.sh falhou; as seguintes não foram atualizadas. Se for só o Funnel, espere ~20 min e rode de novo (esta é pulada)."
 
-  if printf '%s\n' "$mudou" | grep -Eq '^(paperless|cofre)/'; then
-    aviso "$nome: paperless/ ou cofre/ mudaram. Eles não sobem por aqui: siga docs/IMPLANTACAO.md."
+  if printf '%s\n' "$mudou" | grep -Eq '^paperless/'; then
+    aviso "$nome: paperless/ mudou. Ele não sobe por aqui: siga docs/IMPLANTACAO.md."
   fi
   printf '%s\n' "$depois" >"$home/.atualizado"
   log "$nome: ok"

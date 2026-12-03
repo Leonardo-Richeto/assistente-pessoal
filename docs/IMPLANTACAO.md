@@ -610,7 +610,7 @@ bash /srv/assistente/app/scripts/atualizar.sh --so assistente   # só a do Leona
 Por instância: `git pull --ff-only`, `preparar_host.sh` com sudo só se mudou timer, `docker compose up -d --build` e
 `verificar.sh`. Se uma falhar, as seguintes ficam como estavam; rodar de novo refaz a que falhou. O último commit que
 passou fica em `<home>/.atualizado`; sem ele (a primeira vez), sobe tudo e roda o `preparar_host.sh`.
-Paperless e cofre não sobem por aqui (o script avisa se `paperless/` ou `cofre/` mudaram).
+O Paperless não sobe por aqui (o script avisa se `paperless/` mudou).
 
 ### Backup sem parar e reinício semanal (2026-10-30)
 
@@ -639,70 +639,24 @@ Conferir o reinício: `sudo systemctl start assistente-reinicio && journalctl -u
 `bash scripts/verificar.sh`; se ele ainda não responder, espere até ~20 min sem recriar. Ensaio no Mac:
 `scripts/testes/ensaio_migracao.sh` cobre o backup e o reinício, mas sem Tailscale.
 
-### Cofre (2b.3a) — Vaultwarden no i7
+### Cofre (2b.3a) — retirado em 2026-12-03
 
-Ficha 11: um Vaultwarden só do Leonardo, só pela tailnet (nó Tailscale `cofre`, HTTPS do Serve, nunca Funnel), projeto
-Docker Compose próprio (`cofre/`), backup cifrado às 03:55 no HD. Ensaiado no Mac em 2026-10-27 com dados sintéticos
-(`bash scripts/testes/test_cofre.sh <pasta-vazia>`: cadastro fechado e aberto, painel desligado, backup cifrado e
-restauração). **Antes:** uma auth key nova da Tailscale, a senha mestra pensada e o Google Authenticator no celular.
-A senha mestra não tem recuperação (sem e-mail): esquecida, o cofre só volta pelo backup com a senha antiga.
+O Vaultwarden saiu (Leonardo, 2026-12-03: "muito trabalhoso"); a Ficha 20 substitui a Ficha 11. Os segredos de
+máquina têm a cópia oficial em `/srv/segredos/.env` no i7 (600, fora do git, no pacote cifrado do `exportar.sh` como
+`segredos.env`, via `SEGREDOS_ARQUIVO`); senha pessoal vai para o app Senhas da Apple. O roteiro antigo está no git
+(commit `d4a0efd`, pasta `cofre/` e esta seção).
 
-- [x] C1. (2026-10-27) Auth key do nó: no painel da Tailscale, Settings → Keys → Generate auth key, sem "Reusable" e sem
-      "Ephemeral". Copie; ela vai só para o `.env` do C2.
-- [x] C2. (2026-10-27) Estado e `.env`:
+- [x] S1. (2026-12-03) Exportado em JSON, 11 itens, todos de máquina; os 10 com valor batiam com os `.env`; gravados
+      com `SENHA_ESCRITA` (vazia no cofre) e os 3 do AdGuard e do roteador em `/srv/segredos/.env`. JSON apagado do Mac.
+- [x] S2. (2026-12-03) Containers `cofre-vaultwarden-1` e `cofre-tailscale-1` parados (`docker stop`).
+- [ ] S3. Timers e containers (no i7, pede `sudo`):
       ```bash
-      sudo mkdir -p /srv/cofre && sudo chown "$USER": /srv/cofre && chmod 700 /srv/cofre
-      cd /srv/assistente/app && git pull
-      cp cofre/.env.example /srv/cofre/.env && chmod 600 /srv/cofre/.env
-      sed -i "s|^COFRE_UID=.*|COFRE_UID=$(id -u)|; s|^COFRE_GID=.*|COFRE_GID=$(id -g)|; \
-        s|^BACKUP_DESTINO=.*|BACKUP_DESTINO=/srv/backup-hd/cofre|; \
-        s|^AGE_DESTINATARIO=.*|$(grep '^AGE_DESTINATARIO=' /srv/assistente/.env)|" /srv/cofre/.env
-      nano /srv/cofre/.env   # TS_AUTHKEY (do C1) e DOMINIO=https://cofre.<tailnet>.ts.net
+      sudo systemctl disable --now cofre-backup.timer cofre-conferir.timer
+      sudo rm /etc/systemd/system/cofre-*.service /etc/systemd/system/cofre-*.timer && sudo systemctl daemon-reload
+      docker rm cofre-vaultwarden-1 cofre-tailscale-1
       ```
-- [x] C3. (2026-10-27) Subir e conferir; depois, apagar a auth key do `.env` (a identidade fica em `data/tailscale`):
-      ```bash
-      COFRE_HOME=/srv/cofre bash cofre/scripts/preparar.sh
-      sed -i 's|^TS_AUTHKEY=.*|TS_AUTHKEY=|' /srv/cofre/.env
-      ```
-      Esperado: `conferir: ok`, `porta: 127.0.0.1:8030 (só loopback)` e `preparar: pronto`. No Mac, com o Tailscale
-      ligado, `https://cofre.<tailnet>.ts.net` abre a tela de login (o certificado pode levar ~1 min na primeira vez).
-      Se o Mac não achar o endereço, ligue o Tailscale no Mac e marque "Use Tailscale DNS settings".
-      No painel da Tailscale, Machines → `cofre` → "Disable key expiry", como no nó `assistente`: sem isso, o nó sai
-      da tailnet em ~180 dias.
-- [x] C4. (2026-10-27) Criar a conta (cadastro aberto só durante este passo):
-      ```bash
-      COFRE_HOME=/srv/cofre bash cofre/scripts/cadastro.sh abrir
-      # no Mac: https://cofre.<tailnet>.ts.net → "Criar conta", com o seu e-mail e a senha mestra
-      COFRE_HOME=/srv/cofre bash cofre/scripts/cadastro.sh fechar
-      ```
-      O link "Criar conta" pode não aparecer na aba já aberta (cache): use uma janela anônima ou `/#/signup`.
-      Esperado no fim: `conferir: ok` e `cadastro fechado.`
-- [x] C5. (2026-10-27) 2FA: no cofre, Configurações → Segurança → Login em duas etapas → Aplicativo autenticador. Escaneie no
-      Google Authenticator e guarde o código de recuperação em papel, fora do Mac.
-- [x] C6. (2026-10-27) Apps: no iPhone (com o Tailscale ligado), app Bitwarden → região "Auto-hospedado" → URL do cofre. No Mac,
-      a extensão do Bitwarden no navegador, do mesmo jeito.
-- [x] C7. (2026-10-27) Timers: backup às 03:55 e conferência às 07:05 (cadastro aberto, painel ligado ou Tailscale doente):
-      ```bash
-      cd /srv/assistente/app/cofre/deploy/systemd
-      for f in cofre-*.service; do
-        sed -e "s#<usuario>#$USER#g" -e "s#<app>#/srv/assistente/app#g" -e "s#<cofre_home>#/srv/cofre#g" "$f" \
-          | sudo tee "/etc/systemd/system/$f" >/dev/null
-      done
-      sudo cp cofre-*.timer /etc/systemd/system/ && sudo systemctl daemon-reload
-      sudo systemctl enable --now cofre-backup.timer cofre-conferir.timer
-      sudo systemctl start cofre-backup.service && journalctl -u cofre-backup -n 5 --no-pager
-      sudo systemctl start cofre-conferir.service && journalctl -u cofre-conferir -n 5 --no-pager
-      ```
-      Esperado: `exportar: feito: /srv/backup-hd/cofre/cofre-AAAAMMDD-HHMM.tar.age (... 1 contas, ...)` e `conferir: ok`.
-- [x] C8. (2026-10-27) Ensaio de restauração, num Terminal do Mac (não na sessão SSH), com a identidade do age (o i7 nunca tem a chave privada):
-      ```bash
-      scp i7:/srv/backup-hd/cofre/cofre-<data>.tar.age ~/Downloads/
-      cd ~/Desktop/Projetos/assistente-pessoal
-      bash cofre/scripts/ensaiar_restauracao.sh ~/Downloads/cofre-<data>.tar.age --chave <identidade-age.txt>
-      ```
-      Esperado: `ensaio ok`. **Só depois deste passo** entra o primeiro segredo de verdade (critério do PLANO 2b.3a):
-      as chaves do Pluggy (cópia oficial; a de uso continua no `.env`, Ficha 11, regra 8) e as senhas longas que hoje
-      estão em `.env`. Apague o pacote de `~/Downloads` no fim.
+- [ ] S4. No painel da Tailscale, Machines → `cofre` → Remove. No iPhone e no Mac, apague o app Bitwarden.
+- [ ] S5. **A partir de 2027-01-02** (30 dias): `sudo rm -rf /srv/cofre /srv/backup-hd/cofre`.
 
 ### Fotos (10) — Immich no i7
 
@@ -973,8 +927,8 @@ Wi-Fi → Configurar DNS → Manual, com o IP do i7.
       ```
 - [ ] R2. Subir: `REDE_HOME=/srv/rede bash rede/scripts/preparar.sh`. Do Mac, abra o túnel
       (`ssh -L 18060:127.0.0.1:8060 <i7>`), abra `http://127.0.0.1:18060` e faça o assistente de instalação como no R0.
-      Guarde a senha do painel no cofre e ponha o usuário e a senha em `ADGUARD_USUARIO` e `ADGUARD_SENHA` do
-      `/srv/rede/.env`. Rode o `preparar.sh` de novo: ele aplica a Ficha 19 (`configurar.py`) e confere ("ficha 19: o
+      Ponha o usuário e a senha em `ADGUARD_USUARIO` e `ADGUARD_SENHA` do `/srv/rede/.env` e a senha também em
+      `/srv/segredos/.env` (Ficha 20). Rode o `preparar.sh` de novo: ele aplica a Ficha 19 (`configurar.py`) e confere ("ficha 19: o
       AdGuard está como a Ficha 19 pede", "dns: ok no loopback" e "dns: ok na rede de casa").
 - [ ] R3. DNS do próprio i7: ele precisa continuar perguntando ao roteador, não a si mesmo (se o AdGuard cair, o i7
       tem de seguir resolvendo nomes). Depois do R4, confira `cat /etc/resolv.conf`: se aparecer o IP do i7, fixe o

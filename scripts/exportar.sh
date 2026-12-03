@@ -16,6 +16,7 @@
 #   sessoes.tar     <home>/data/sessoes (login OAuth e, no futuro, outras sessões)
 #   tailscale.tar   <home>/data/tailscale (identidade do nó; o importar só usa se pedirem)
 #   env             o .env
+#   segredos.env    SEGREDOS_ARQUIVO, se preenchido (Ficha 20; o importar não restaura: copie à mão)
 #   manifesto.json  commit, versão do schema, data, máquina, arquivos e contagens
 #   SHA256SUMS      hash de cada arquivo acima
 # Nunca copia data/postgres. Sem a chave privada, nada do pacote é legível.
@@ -117,6 +118,10 @@ for sub in sessoes tailscale; do
   fi
 done
 cp "$ENV_FILE" "$TMP/env" || falha "não consegui copiar o .env."
+SEGREDOS="$(valor_env SEGREDOS_ARQUIVO)"
+if [ -n "$SEGREDOS" ]; then  # Ficha 20: cópia oficial dos segredos de máquina (só na instância do Leonardo)
+  cp "$SEGREDOS" "$TMP/segredos.env" || falha "não consegui copiar $SEGREDOS (SEGREDOS_ARQUIVO)."
+fi
 
 # --- 4. Manifesto e hashes -------------------------------------------------------------------
 COMMIT="$(git -C "$(caminho_docker "$APP")" rev-parse HEAD 2>/dev/null || echo desconhecido)"

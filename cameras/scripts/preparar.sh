@@ -4,7 +4,7 @@
 #   CAMERAS_HOME=/srv/cameras cameras/scripts/preparar.sh
 #
 # Primeira vez: o Frigate cria o usuário admin e mostra a senha no log; o script repete a linha. Troque a senha na
-# tela (Configurações → Usuários) e guarde no cofre.
+# tela (Configurações → Usuários) e guarde no app Senhas.
 source "$(dirname "$0")/comum.sh"
 
 case "${1:-}" in -h|--help) sed -n '2,7p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac

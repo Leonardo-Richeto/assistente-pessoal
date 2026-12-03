@@ -1171,6 +1171,8 @@ nem trecho longo; senha, token e chave nunca. Fato medível ainda não registrad
 
 ## Ficha 11 — Cofre de senhas (Vaultwarden)
 
+- **Revogada (Leonardo, 2026-12-03):** o Vaultwarden saiu ("muito trabalhoso"); vale a Ficha 20. Migração conferida e
+  cofre parado em 2026-12-03. O texto abaixo fica como histórico.
 - **Status:** aprovada (Leonardo, 2026-10-26, respostas no chat). Proposta do Opus 5.5. Origem: `PLANO.md` 2b.3a
   (Leonardo, 2026-10-21) e a ordem de 2026-10-26 (depois do Pluggy).
 - **Onde vive:** pasta `cofre/` (projeto Docker Compose próprio, fora do compose do assistente), estado em
@@ -1790,3 +1792,39 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 5. Um AdGuard só, no i7, para a rede inteira.
 6. Listas, Quad9 e as ferramentas da regra 7 aprovadas.
 7. Sobe no i7 sem apontar o roteador para ele até resolver o IPv6.
+
+## Ficha 20 — Segredos sem o Vaultwarden
+
+- **Status:** aprovada (Leonardo, 2026-12-03). Proposta do Opus 5.5. Substitui a Ficha 11 (migração conferida em
+  2026-12-03: 11 itens, todos de máquina, nenhuma senha pessoal no cofre). Origem: "achei muito trabalhoso" (Leonardo,
+  2026-12-03).
+
+### Regra
+
+1. **Senhas pessoais** (as que o Leonardo digita em site e app) vão para o app Senhas da Apple (iCloud Keychain).
+   Nada disso fica no i7.
+2. **Segredos de máquina** (chaves de API, tokens, senhas que um script do i7 usa) têm a cópia oficial em
+   `/srv/segredos/.env` no i7: permissão 600, dono `leonardo`, fora do git, no backup diário cifrado com o age. Os
+   `.env` de cada serviço continuam sendo a cópia de uso.
+3. **Referência no vault:** `{{segredo:NOME}}` aponta para a linha `NOME=` de `/srv/segredos/.env`. O vault nunca
+   guarda o valor (Ficha 5 continua valendo; onde ela diz "cofre", leia este arquivo).
+4. **Quem lê:** scripts do i7, e o assistente só por ferramenta de **ação fixa** que roda um script do i7 (ex.: "troca
+   o DNS da casa"). O script lê o segredo; o modelo recebe só o resultado. Nunca uma ferramenta que devolve o valor de
+   um segredo, nunca comando livre (regra do `AGENTS.md`).
+5. **Cada ferramenta que usa segredo ganha ficha própria**, com o nome dos segredos que lê e o que faz com eles.
+
+### Migração (uma vez)
+
+1. O Leonardo exporta o Vaultwarden em JSON não cifrado para `~/Downloads/cofre-export/` no Mac.
+2. O Claude lista só nome, pasta e tipo de cada item (sem valor); o Leonardo marca quais são de máquina.
+3. Um script gera o CSV do app Senhas (pessoais) e manda as linhas de máquina para `/srv/segredos/.env` pelo SSH,
+   sem mostrar valor na tela.
+4. O Leonardo importa o CSV no app Senhas e confere; o Claude confere a contagem no i7.
+5. O JSON e o CSV são apagados do Mac. O cofre é desligado (container, nó `cofre` da tailnet, timers). O último
+   backup cifrado do cofre fica 30 dias e depois é apagado. A pasta `cofre/` sai do repo e a Ficha 11 vira revogada.
+
+### Não faz
+
+- Não guarda senha pessoal no i7.
+- O assistente não lê nem mostra o valor de segredo nenhum.
+- Não sincroniza `/srv/segredos/.env` com o Mac nem com o vault.
