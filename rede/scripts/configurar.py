@@ -75,8 +75,10 @@ class AdGuard:
 
     def chamar(self, metodo: str, caminho: str, corpo=None):
         dados = json.dumps(corpo).encode() if corpo is not None else None
-        req = urllib.request.Request(self.base + "/control/" + caminho, data=dados, method=metodo,
-                                     headers={"Authorization": self.auth, "Content-Type": "application/json"})
+        cabecalhos = {"Authorization": self.auth}
+        if dados is not None:  # o AdGuard recusa (415) corpo vazio com Content-Type JSON
+            cabecalhos["Content-Type"] = "application/json"
+        req = urllib.request.Request(self.base + "/control/" + caminho, data=dados, method=metodo, headers=cabecalhos)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 texto = r.read().decode()

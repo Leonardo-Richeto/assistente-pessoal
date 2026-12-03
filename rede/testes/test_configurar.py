@@ -95,6 +95,31 @@ class TestConfigurar(unittest.TestCase):
         self.assertEqual(corpo["schedule"]["mon"], {"start": 6 * 3_600_000, "end": 22 * 3_600_000})
         self.assertNotIn("tue", corpo["schedule"])
 
+    def test_chamada_sem_corpo_vai_sem_content_type(self):
+        """O AdGuard v0.107.80 devolve 415 para corpo vazio com Content-Type JSON (visto no i7 em 2026-12-03)."""
+        pedidos = []
+
+        class Resposta:
+            def __init__(self): self.texto = b""
+            def read(self): return self.texto
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def abrir(req, timeout):
+            pedidos.append(req)
+            return Resposta()
+
+        original = configurar.urllib.request.urlopen
+        configurar.urllib.request.urlopen = abrir
+        try:
+            ag = configurar.AdGuard("http://x", "u", "s")
+            ag.chamar("POST", "safebrowsing/enable")
+            ag.chamar("POST", "protection", {"enabled": True})
+        finally:
+            configurar.urllib.request.urlopen = original
+        self.assertIsNone(pedidos[0].get_header("Content-type"))
+        self.assertEqual(pedidos[1].get_header("Content-type"), "application/json")
+
     def test_janela_invalida_recusa(self):
         for janela in (["22:00", "06:00"], ["25:00", "26:00"], ["6h", "22h"]):
             with self.assertRaises(configurar.Falha):
