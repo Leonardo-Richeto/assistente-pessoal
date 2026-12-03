@@ -1,0 +1,37 @@
+# DNS da casa (PLANO 7b.2): AdGuard Home no i7. Projeto próprio, fora do compose do assistente, das fotos, da câmera,
+# do Paperless e do cofre. Roteiro: docs/IMPLANTACAO.md, "Rede (7b.2)".
+#
+# Todo o estado fica em ${REDE_HOME}:
+#   ${REDE_HOME}/.env       configuração e senha do roteador (fora do git; modelo em rede/.env.example)
+#   ${REDE_HOME}/conf       AdGuardHome.yaml (criado pelo assistente de instalação da tela; filtros e regras ficam nele)
+#   ${REDE_HOME}/trabalho   registro de consultas e estatísticas
+#
+# Rodar sempre pelos scripts de rede/scripts (eles passam o .env de fora do repositório).
+# A rede de casa (DNS na 53 e painel) fica em docker-compose.lan.yml, com ENDERECO_LAN no .env.
+# Sem DHCP (o roteador continua entregando os IPs) e sem DNS criptografado para os aparelhos (portas 443, 853).
+# Imagem com versão e digest fixos. Para atualizar: leia as notas da versão, troque a tag e o digest juntos e rode
+# rede/scripts/preparar.sh depois.
+
+name: ${COMPOSE_PROJECT_NAME:-rede}
+
+services:
+  adguard:
+    image: adguard/adguardhome:v0.107.80@sha256:e2e1b48c832f7705be915873f95de0d5114de573736441d7f2923a8a6293027c
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    volumes:
+      - ${REDE_HOME:?defina REDE_HOME no .env}/conf:/opt/adguardhome/conf
+      - ${REDE_HOME}/trabalho:/opt/adguardhome/work
+    # Loopback do host: painel (túnel SSH) e DNS para a conferência. A rede de casa entra pelo docker-compose.lan.yml.
+    # "assistente": rede que o servidor do assistente do Leonardo usa para chegar ao painel (Ficha 19, regra 7;
+    # deploy/rede/rede.yml do assistente). A da Nathalia não entra.
+    networks: [default, assistente]
+    ports:
+      - "127.0.0.1:${PORTA_PAINEL_HOST:-8060}:3000/tcp"
+      - "127.0.0.1:${PORTA_DNS_HOST:-5353}:53/udp"
+      - "127.0.0.1:${PORTA_DNS_HOST:-5353}:53/tcp"
+
+networks:
+  assistente:
+    name: ${COMPOSE_PROJECT_NAME:-rede}-assistente

@@ -65,6 +65,10 @@ class Config(BaseSettings):
     paperless_url: str = ""
     paperless_api_key: str = ""
     vault_path: str = ""
+    # AdGuard Home da casa (Ficha 19). Só na instância do Leonardo; vazio = sem as ferramentas da rede.
+    adguard_url: str = ""
+    adguard_usuario: str = ""
+    adguard_senha: str = ""
 
     fuso: str = "America/Sao_Paulo"
 

@@ -941,3 +941,56 @@ A senha da câmera vai no `.env` já no formato de URL (`#` vira `%23`). IP e se
       sudo systemctl start cameras-conferir.service && journalctl -u cameras-conferir -n 5 --no-pager
       ```
 - [x] C4. (2026-11-22: ~1 GB de RAM; CPU 91% de um núcleo → 53% com a GPU no detector) Medir a RAM e a CPU (`docker stats --no-stream`) e anotar no PLANO (11.2).
+
+### Rede (7b.2) — AdGuard Home no i7
+
+DNS da casa (Ficha 19): o AdGuard responde as consultas dos aparelhos, bloqueia anúncios, rastreadores, golpe e
+malware, manda as consultas criptografadas para o Quad9 e guarda o registro por 7 dias. Projeto Docker Compose próprio
+(`rede/`), estado em `/srv/rede`. DNS (53) e painel (3000) só no loopback e no IP de casa do i7; sem DHCP, sem porta
+443/853. A configuração mora em `rede/deploy/configuracao.json` e entra pelo `rede/scripts/configurar.py` (o
+`preparar.sh` chama). Quem aponta a casa para o AdGuard é o `rede/scripts/dns-casa.py`, à mão, depois de tudo conferido.
+
+**Limite conhecido (2026-12-03):** o roteador da Vivo anuncia a si mesmo como DNS IPv6, e o painel do cliente não
+deixa mudar isso. Aparelho com IPv6 pode perguntar ao roteador e passar ao largo do AdGuard. Plano B por aparelho:
+Wi-Fi → Configurar DNS → Manual, com o IP do i7.
+
+- [ ] R0. Teste no Mac (o AdGuard sobe só no loopback: painel 8060, DNS 5353):
+      ```bash
+      H=~/rede-teste && mkdir -p "$H"
+      sed -e "s|^REDE_HOME=.*|REDE_HOME=$H|" -e 's|^COMPOSE_PROJECT_NAME=.*|COMPOSE_PROJECT_NAME=rede-teste|' \
+          rede/.env.example > "$H/.env" && chmod 600 "$H/.env"
+      REDE_HOME="$H" bash rede/scripts/preparar.sh
+      ```
+      Abra `http://127.0.0.1:8060` e faça o assistente de instalação (painel: todas as interfaces, porta 3000; DNS:
+      todas as interfaces, porta 53). Rode o `preparar.sh` de novo: a conferência tem de dar "dns: ok no loopback".
+      Para apagar o teste: `docker compose -p rede-teste down` e `rm -rf ~/rede-teste`.
+- [ ] R1. Estado e `.env` no i7:
+      ```bash
+      sudo mkdir -p /srv/rede && sudo chown "$USER": /srv/rede && chmod 700 /srv/rede
+      cd /srv/assistente/app && git pull
+      cp rede/.env.example /srv/rede/.env && chmod 600 /srv/rede/.env
+      nano /srv/rede/.env   # ENDERECO_LAN e DNS_ADGUARD=<IP de casa do i7>; ROTEADOR_IP, ROTEADOR_USUARIO, ROTEADOR_SENHA
+      ```
+- [ ] R2. Subir: `REDE_HOME=/srv/rede bash rede/scripts/preparar.sh`. Do Mac, abra o túnel
+      (`ssh -L 18060:127.0.0.1:8060 <i7>`), abra `http://127.0.0.1:18060` e faça o assistente de instalação como no R0.
+      Guarde a senha do painel no cofre e ponha o usuário e a senha em `ADGUARD_USUARIO` e `ADGUARD_SENHA` do
+      `/srv/rede/.env`. Rode o `preparar.sh` de novo: ele aplica a Ficha 19 (`configurar.py`) e confere ("ficha 19: o
+      AdGuard está como a Ficha 19 pede", "dns: ok no loopback" e "dns: ok na rede de casa").
+- [ ] R3. DNS do próprio i7: ele precisa continuar perguntando ao roteador, não a si mesmo (se o AdGuard cair, o i7
+      tem de seguir resolvendo nomes). Depois do R4, confira `cat /etc/resolv.conf`: se aparecer o IP do i7, fixe o
+      DNS do roteador no cliente DHCP do i7. Não verificado qual cliente DHCP o Debian 13 do i7 usa.
+- [ ] R4. Apontar a casa para o AdGuard (do Mac ou do i7):
+      ```bash
+      export REDE_HOME=/srv/rede                       # no Mac, sem isto, vale o .env da raiz do repositório
+      python3 -I rede/scripts/dns-casa.py status
+      python3 -I rede/scripts/dns-casa.py adguard --simular   # confira: só PrimaryDns e SecondDns mudam
+      python3 -I rede/scripts/dns-casa.py adguard     # recusa se o AdGuard não responder
+      ```
+      Desligue e ligue o Wi-Fi de um aparelho e confira, no painel, as consultas dele chegando. A conferência com o
+      roteador fica à mão: `conferir.sh --roteador` (cada rodada faz login nele; 3 senhas erradas bloqueiam o painel).
+- [ ] R4b. Ferramentas no assistente do Leonardo (não na Nathalia): no `/srv/assistente/.env`, acrescente
+      `:deploy/rede/rede.yml` ao `COMPOSE_FILE`, `ADGUARD_URL=http://adguard:3000`, `ADGUARD_USUARIO` e `ADGUARD_SENHA`.
+      Rode `scripts/atualizar.sh`. Pelo app: "quanto a casa bloqueou hoje?" chama `consultar_rede`.
+- [ ] R5. **Plano B (i7 fora do ar e a casa sem internet):** do Mac, `python3 -I rede/scripts/dns-casa.py roteador`.
+      Sem o Mac: painel do roteador → Rede local → DHCP → DNS "Desabilitado" → Salvar. Depois, desligue e ligue o
+      Wi-Fi dos aparelhos.

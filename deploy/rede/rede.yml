@@ -1,0 +1,17 @@
+# Liga o servidor do assistente do Leonardo ao AdGuard Home da casa (Ficha 19), pela rede que o projeto rede/ cria
+# (rede-assistente). O servidor vê o painel em http://adguard:3000. Só a instância do Leonardo usa este arquivo.
+#
+# Ligar: no .env da instância, acrescente :deploy/rede/rede.yml ao COMPOSE_FILE e preencha ADGUARD_URL,
+# ADGUARD_USUARIO e ADGUARD_SENHA. O AdGuard precisa estar de pé antes (a rede é dele).
+# gw_priority: a rota padrão continua na rede do assistente (ver deploy/paperless/rede.yml).
+services:
+  servidor:
+    networks:
+      default:
+        gw_priority: 1
+      rede: {}
+
+networks:
+  rede:
+    external: true
+    name: rede-assistente

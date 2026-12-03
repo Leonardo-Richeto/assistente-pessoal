@@ -86,6 +86,10 @@ services:
       VAULT_PATH: ${VAULT_PATH:-}
       PAPERLESS_URL: ${PAPERLESS_URL:-}
       PAPERLESS_API_KEY: ${PAPERLESS_API_KEY:-}
+      # AdGuard Home da casa (Ficha 19): só na instância do Leonardo, com deploy/rede/rede.yml no COMPOSE_FILE.
+      ADGUARD_URL: ${ADGUARD_URL:-}
+      ADGUARD_USUARIO: ${ADGUARD_USUARIO:-}
+      ADGUARD_SENHA: ${ADGUARD_SENHA:-}
       TZ: America/Sao_Paulo
     volumes:
       - ${ASSISTENTE_HOME}/vault:/vault

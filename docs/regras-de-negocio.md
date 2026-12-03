@@ -1711,3 +1711,82 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 3. Prazos: 5 dias de contínuo e 30 de pessoa no SSD; sem compra de HD agora. 1 minuto medido de dia deu ~0,49 Mbps
    (~5,3 GB por dia); com a densidade real de uma semana, aumentar se couber.
 4. SSD do i7 em 2026-11-22: 221 GB, 146 GB livres (31% usado).
+
+## Ficha 19 — DNS da casa no i7 (AdGuard Home)
+
+- **Status:** aprovada (Leonardo, 2026-12-03): bloqueio de anúncios e rastreadores, proteção, monitoramento,
+  privacidade e integração com o assistente; registro de consultas por 7 dias; bloqueio por horário entra sem horário
+  definido; listas, Quad9 e as ferramentas da regra 7 aprovadas. Ficam de fora: controle parental, busca segura, nomes
+  locais e DHCP. **O roteador continua no DNS da Vivo** até a decisão do IPv6 (Decisões em aberto 1). Proposta do Opus 5.5. Plano: `PLANO.md` 7b.2.
+- **Onde vive:** pasta `rede/` (projeto Docker Compose próprio), estado em `/srv/rede` no i7. Configuração em
+  `rede/deploy/configuracao.json`, aplicada por `rede/scripts/configurar.py`.
+- **Verificado em 2026-12-03:** o roteador da Vivo (Mitrastar GPT-2742GX4X5) deixa trocar o DNS IPv4 do DHCP, mas
+  anuncia a si mesmo como DNS IPv6, e o painel do cliente não muda isso.
+
+### Regra
+
+1. **Todos os aparelhos da casa** perguntam ao AdGuard, porque o roteador entrega o i7 como DNS
+   (`rede/scripts/dns-casa.py adguard`). Aparelho que usa o DNS IPv6 do roteador escapa (ver Decisões em aberto).
+2. **Anúncios e rastreadores:** lista "AdGuard DNS filter" (poucos falsos positivos). Se um site quebrar, o dono
+   libera o domínio pelo assistente (`liberar_dominio`) ou pelo painel.
+3. **Proteção:** "Navegação segura" do AdGuard ligada e as listas de golpe e malware HaGeZi Threat Intelligence Feeds,
+   Phishing URL Blocklist e URLHaus. O servidor de fora (Quad9) também bloqueia domínio de malware.
+4. **Privacidade:** as consultas saem de casa criptografadas (DNS sobre HTTPS) para o Quad9, com a Cloudflare de
+   reserva. A Vivo deixa de ver os domínios.
+5. **Monitoramento:** o AdGuard guarda o registro de consultas (que aparelho pediu qual domínio, quando e se foi
+   bloqueado) e as estatísticas por **7 dias**; depois apaga sozinho. Fica no i7, nunca no vault nem no git.
+6. **Bloqueio por horário:** YouTube, Instagram e Facebook, pela lista de serviços do AdGuard. **Desligado** até o
+   Leonardo definir os horários. No AdGuard, o horário diz quando o serviço fica **liberado**; fora dele, fica bloqueado.
+   Cada dia aceita uma só janela liberada, então o bloqueio precisa encostar na meia-noite (ex.: 22:00–06:00).
+7. **Integração com o assistente** (só na instância do Leonardo; a da Nathalia não vê a rede):
+   - `consultar_rede` (leitura): total de consultas, quanto foi bloqueado, aparelhos e domínios mais ativos e os
+     mais bloqueados, de 1 a 7 dias.
+   - `consultar_dns` (leitura): consultas recentes, com filtro por domínio ou aparelho e por "só bloqueadas".
+   - `bloquear_dominio` e `liberar_dominio` (escrita): regra do dono, que vale para a casa toda. Pedem confirmação
+     antes (a primeira chamada só mostra o que vai mudar), gravam linha na auditoria e oferecem desfazer.
+   - `desfazer_regra_dns` (escrita): tira a regra criada por uma das duas acima. A auditoria guarda tudo.
+   - Nenhuma ferramenta liga ou desliga a proteção, muda listas, horários ou o DNS do roteador.
+8. **O painel** abre só na rede de casa, com login. A senha fica no cofre; o Leonardo e a Nathalia sabem.
+9. **Plano B:** se o i7 cair, a casa fica sem DNS. `dns-casa.py roteador` (no Mac) ou o painel do roteador volta ao DNS
+   da Vivo (`docs/IMPLANTACAO.md`, R5).
+
+### Exemplos
+
+- O Leonardo pergunta "quanto a casa bloqueou essa semana?": `consultar_rede(dias=7)` responde o total, a porcentagem e
+  os 10 domínios mais bloqueados.
+- Um site de banco não carrega: o Leonardo pede "libera o domínio x.com.br". O assistente mostra o que vai fazer, ele
+  confirma, a regra `@@||x.com.br^` entra e a resposta termina com "Desfazer?".
+- "Bloqueia o tiktok.com": a regra `||tiktok.com^` vale para todos os aparelhos da casa que usam o AdGuard.
+
+### Não faz
+
+- Não liga controle parental, busca segura nem nomes locais.
+- Não é servidor DHCP: o roteador continua entregando os IPs.
+- Não responde DNS para fora de casa (nem pelo Funnel).
+- O assistente não mexe em listas, horários, proteção nem no roteador.
+- Não guarda o registro de consultas por mais de 7 dias.
+
+### Cenário de teste
+
+1. Com o AdGuard no ar, `doubleclick.net` volta bloqueado e `example.com` resolve.
+2. Um domínio de teste de malware da lista volta bloqueado.
+3. `consultar_rede(dias=1)` devolve totais e listas; `consultar_dns(dominio="example.com")` acha a consulta.
+4. `bloquear_dominio` sem `confirmar` não muda nada; com `confirmar=true`, a regra entra e há linha na auditoria;
+   `desfazer_regra_dns` tira a regra e grava outra linha.
+5. Na instância da Nathalia, as ferramentas da rede não aparecem.
+
+### Decisões em aberto
+
+1. **IPv6:** pedir à Vivo para desligar, DNS manual nos aparelhos que importam, ou roteador próprio em bridge.
+2. Horários do bloqueio de YouTube, Instagram e Facebook.
+3. A Nathalia sabe que o registro mostra os domínios que os aparelhos dela acessam? (recomendação: contar antes do R4).
+
+### Decisões do Leonardo (2026-12-03)
+
+1. Entram: anúncios e rastreadores, proteção, monitoramento, privacidade e integração com o assistente.
+2. Bloqueio por horário entra, sem horário definido.
+3. Registro de consultas por 7 dias.
+4. Ficam de fora: controle parental, busca segura, nomes locais e o resto.
+5. Um AdGuard só, no i7, para a rede inteira.
+6. Listas, Quad9 e as ferramentas da regra 7 aprovadas.
+7. Sobe no i7 sem apontar o roteador para ele até resolver o IPv6.

@@ -18,6 +18,7 @@ from .auth import GitHubRestrito, GoogleRestrito
 from .banco import ESCRITAS_BANCO, LEITURAS_BANCO, criar_servidor_banco
 from .config import Config, config
 from .db import Bancos
+from .rede import ESCRITAS_REDE, LEITURAS_REDE, ClienteAdGuard, criar_servidor_rede
 from .registro import RegistroChamadas
 from .segredos_mcp import BarreiraSegredo
 from .vault import ESCRITAS_VAULT, LEITURAS_VAULT, CommitPorEscrita, TravaEscritaVault, criar_servidor_vault
@@ -181,12 +182,19 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     else:
         log.info("Vault não configurado; pulando.")
 
+    if cfg.adguard_url and cfg.adguard_usuario and cfg.adguard_senha:
+        # Ficha 19: só a instância do Leonardo tem ADGUARD_URL. Sem namespace: consultar_rede etc.
+        app.mount(criar_servidor_rede(ClienteAdGuard(cfg.adguard_url, cfg.adguard_usuario, cfg.adguard_senha),
+                                      bancos, cfg.tz))
+    else:
+        log.info("AdGuard não configurado; pulando.")
+
     app.disable(names=BLOQUEADAS)
     # Vê toda chamada, inclusive das peças e das negadas. Falha fechado: fora das leituras
     # conhecidas e das escritas do banco (que já se auditam), grava `escrever` antes da chamada.
     # Também grava cada chamada (inclusive leitura) em `chamadas`, com a origem (Passo 8b3).
-    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT,
-                                      auditadas=ESCRITAS_BANCO, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
+    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE,
+                                      auditadas=ESCRITAS_BANCO | ESCRITAS_REDE, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
     #   RegistroChamadas → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e
@@ -194,7 +202,7 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # Barreira de segredo (Ficha 5, regra 5): falha fechado, vigia tudo que não está nas leituras conhecidas (escritas
     # do banco, as nossas do vault, as do mcpvault e qualquer nome novo). Paperless (`paperless_*`) fica de fora (a
     # regra fala de vault e banco; documento tem número de conta e upload é binário).
-    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT))
+    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE))
     # vault_write_note sem mode append/prepend é recusada antes da peça.
     app.add_middleware(TravaEscritaVault())
     # Mais por dentro ainda: antes de uma escrita do mcpvault, foto da nota se o dono a mudou sem commit (sem a

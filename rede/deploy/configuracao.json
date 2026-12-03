@@ -1,0 +1,26 @@
+{
+  "_ficha": "Ficha 19 de docs/regras-de-negocio.md. Aplicar: rede/scripts/configurar.py. As listas daqui são a fonte (lista fora delas fica desligada); as regras do dono ficam com o assistente.",
+  "protecao": true,
+  "navegacao_segura": true,
+  "controle_parental": false,
+  "busca_segura": false,
+  "listas": [
+    {"nome": "AdGuard DNS filter", "url": "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt", "para": "anúncios e rastreadores"},
+    {"nome": "HaGeZi's Threat Intelligence Feeds", "url": "https://adguardteam.github.io/HostlistsRegistry/assets/filter_44.txt", "para": "proteção"},
+    {"nome": "Phishing URL Blocklist (PhishTank and OpenPhish)", "url": "https://adguardteam.github.io/HostlistsRegistry/assets/filter_30.txt", "para": "proteção"},
+    {"nome": "Malicious URL Blocklist (URLHaus)", "url": "https://adguardteam.github.io/HostlistsRegistry/assets/filter_11.txt", "para": "proteção"}
+  ],
+  "dns": {
+    "upstream_dns": ["https://dns.quad9.net/dns-query"],
+    "fallback_dns": ["https://cloudflare-dns.com/dns-query"],
+    "bootstrap_dns": ["9.9.9.9", "149.112.112.112", "1.1.1.1"]
+  },
+  "registro_dias": 7,
+  "estatisticas_dias": 7,
+  "bloqueio_por_horario": {
+    "ativo": false,
+    "servicos": ["youtube", "instagram", "facebook"],
+    "_liberado": "Janela em que os serviços ficam LIBERADOS, por dia (dom, seg, ter, qua, qui, sex, sab), \"HH:MM\". Dia sem janela = bloqueado o dia todo.",
+    "liberado": {}
+  }
+}

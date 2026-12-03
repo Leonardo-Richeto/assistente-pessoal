@@ -233,7 +233,7 @@ Só faz sentido com o servidor ligado 24 h na rede de casa; no MacBook não roda
 servidor MCP chama só essas ações. Escrita com confirmação, auditoria e desfazer. Pedido que nenhuma ação cobre vai
 para a Fase 6b (fábrica de ferramentas).
 - [ ] ⚑ 7b.1 Saúde do armazenamento: script no host (fora do container, porque `smartctl` precisa do disco) roda `smartctl -j` e `df` a cada hora e grava num diretório que um worker importa; tabela de leituras + ferramenta `consultar_saude_armazenamento` (SMART, uso do disco, tamanho do Postgres, idade do último backup); alerta quando setor realocado/pendente sobe, desgaste do SSD passa do limite ou o disco passa de 85%
-- [ ] ⚑ 7b.2 Rede: DNS local (AdGuard Home, grátis) em container no i7 (1c.2), com o roteador apontando para ele; worker importa consultas por aparelho e consumo; ferramentas `consultar_rede` e `bloquear_dominio` (escrita, com confirmação). Cobre o "bloqueio de distrações" da nota `infraestrutura-de-casa` do vault
+- [ ] ⚑ 7b.2 (2026-12-03: Ficha 19; `rede/` com o AdGuard, `configurar.py`, `dns-casa.py` e as ferramentas `consultar_rede`, `consultar_dns`, `bloquear_dominio`, `liberar_dominio` e `desfazer_regra_dns` prontos, ainda sem subir no i7; roteiro em `docs/IMPLANTACAO.md` "Rede (7b.2)"; o IPv6 do roteador da Vivo fura o bloqueio) Rede: DNS local (AdGuard Home, grátis) em container no i7 (1c.2), com o roteador apontando para ele; worker importa consultas por aparelho e consumo; ferramentas `consultar_rede` e `bloquear_dominio` (escrita, com confirmação). Cobre o "bloqueio de distrações" da nota `infraestrutura-de-casa` do vault
 - [ ] 7b.4 WireGuard: `estado_wireguard` (leitura: peers, último handshake, bytes por peer) por um agente no host
   do WireGuard; ligar ou desligar peer (`alternar_peer_wireguard`, escrita com confirmação) fica para depois
 - [ ] ⚑ 7b.5 Tráfego por aparelho: `consultar_trafego(aparelho, periodo)` (leitura). Fonte a escolher: coletor
@@ -291,7 +291,7 @@ Docker Compose próprio em `cameras/`, gravações em `/srv/cameras` no SSD.
   (vaapi) e detectando (OpenVINO GPU); Frigate com ~1 GB de RAM e ~53% de um núcleo, antes 91% com o detector na CPU;
   o movimento pesa ~28%. Mudança na tela do Frigate se perde no preparar.sh: o repositório é a fonte)
 - [ ] 11.3 Depois de 7 dias: medir a densidade real (GB por dia) e rever os prazos da Ficha 18
-- [ ] 11.4 Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
+- [ ] 11.4 (adiada, Leonardo, 2026-11-22: fora de casa usa o app Mibo; entra na ideia do acesso externo único) Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
 - [ ] 11.5 Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
 
 ## Melhorias anotadas (Leonardo, 2026-10-18)
@@ -317,6 +317,9 @@ Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 d
 ## Ideias sem data
 - ~~Monitor de rede em casa~~ → virou a Fase 7b.2 (2026-10-17).
 - ~~Central de acesso às câmeras de monitoramento~~ → virou a Fase 11 (2026-11-22).
+- (Leonardo, 2026-11-22, "vemos depois") Acesso externo único e seguro a todos os serviços do i7 (câmera, fotos,
+  Paperless etc.): um container só para isso, com Funnel e AdGuard. Pede ficha própria: hoje as Fichas 17 e 18 proíbem
+  Funnel nas fotos e na câmera.
 - Ligação pela operadora (alerta por voz: liga, fala a mensagem, desliga) — avaliar VoIP/SIP + Asterisk. Ideia inicial, ver depois.
 - Conversa por voz em tempo real por telefone — exigiria API paga; só se valer o custo.
 
