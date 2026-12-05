@@ -37,8 +37,11 @@ WORKER = "pluggy"
 AUTOR = "worker:pluggy"
 URL_PLUGGY = "https://api.pluggy.ai"
 DIAS_HISTORICO = 365  # primeira sincronização (regra 9)
-DIAS_RELEITURA = 45  # sincronizações seguintes: uma fatura inteira e folga (regra 10, mudada em 2026-12-05)
-DIAS_PENDENTE = 45  # pendente que não confirma em 45 dias é desfeito (regra 5)
+DIAS_RELEITURA = 50  # sincronizações seguintes: uma fatura inteira e folga (regra 10, mudada em 2026-12-05)
+# Pendente que não confirma em 45 dias é desfeito (regra 5). Menor que a releitura: a confirmação tardia ainda é lida
+# e reativa o pendente que o worker desfez.
+DIAS_PENDENTE = 45
+MOTIVO_PENDENTE_VENCIDO = "pendente não confirmou no banco em 45 dias"
 PREFIXO_PENDENTE = "pluggy-pendente:"
 DIAS_DUPLICATA = 3  # gasto manual com o mesmo valor até 3 dias antes ou depois (regra 14)
 DIAS_PARCELA_ATRASADA = 40  # parcela prevista que não chega até 40 dias depois da data é desfeita (regra 6)
@@ -245,6 +248,9 @@ class GastoNovo:
     generica: bool = False
     # Ainda `PENDING` no banco (cartão até a fatura fechar): entra já e é confirmado depois (regra 5).
     pendente: bool = False
+    # Só na parcela: data e valor total da compra, para achar o pendente de valor cheio que virou parcelas.
+    compra: date | None = None
+    total_compra: Decimal | None = None
 
 
 def motivo_fora(conta: dict, t: dict) -> str | None:
@@ -388,7 +394,8 @@ def converter(conta: dict, t: dict, banco: str, tz: ZoneInfo) -> tuple[list[Gast
     gastos = [
         GastoNovo(f"pluggy-parcela:{chave}:{k:0{largura}d}", _mais_meses(data, k - numero), valor,
                   f"{base} ({k:0{largura}d}/{total:0{largura}d})"[:TAMANHO_DESCRICAO], categoria, forma,
-                  real=(k == numero), generica=generica)
+                  real=(k == numero), generica=generica, compra=inicio,
+                  total_compra=Decimal(str(cartao.get("totalAmount") or valor * total)).quantize(Decimal("0.01")))
         for k in range(numero, total + 1)
     ]
     return gastos, None
@@ -444,11 +451,13 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
         for i in range(0, len(ids), 500):
             existentes |= {g.id_externo: g for g in s.scalars(select(Gasto).where(Gasto.id_externo.in_(ids[i:i + 500])))}
         usados: set[int] = set()
-        # Pendentes gravados e ainda não confirmados; os que o banco ainda manda como pendentes ficam fora do par.
+        # Pendentes gravados e ainda não confirmados. Pelo mesmo id, vale também o desfeito (pelo dono: fica desfeito;
+        # pelo worker por vencimento: volta). Por loja e forma, só os vivos que o banco não manda mais como pendentes.
         ainda_pendentes = {g.id_externo for g in gastos if g.pendente}
-        pendentes = [p for p in s.scalars(select(Gasto).where(
-            Gasto.id_externo.startswith(PREFIXO_PENDENTE, autoescape=True), Gasto.desfeito.is_(False)))
-            if p.id_externo not in ainda_pendentes]
+        todos_pendentes = list(s.scalars(select(Gasto).where(
+            Gasto.id_externo.startswith(PREFIXO_PENDENTE, autoescape=True))))
+        por_id = {p.id_externo: p for p in todos_pendentes}
+        pendentes = [p for p in todos_pendentes if not p.desfeito and p.id_externo not in ainda_pendentes]
         lojas = (_historico_das_lojas(s, gastos, existentes)
                  if any(g.generica and g.id_externo not in existentes for g in gastos) else [])
         for g in gastos:
@@ -465,11 +474,24 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
                     s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=atual.id, acao="confirmar",
                                     dados=dados, autor=AUTOR))
                 continue
-            if not g.pendente and g.id_externo.startswith("pluggy:") and \
-                    (par := _pendente_do_par(pendentes, g)) is not None:
-                _confirmar_pendente(s, par, g)
-                pendentes.remove(par)
+            if not g.pendente and g.id_externo.startswith("pluggy:"):
+                par = por_id.get(PREFIXO_PENDENTE + g.id_externo.removeprefix("pluggy:")) or _pendente_do_par(pendentes, g)
+                if par is not None:
+                    _confirmar_pendente(s, par, g)
+                    if par in pendentes:
+                        pendentes.remove(par)
+                    continue
+            if g.pendente and (antigo := _pendente_do_par(pendentes, g, mesmo_valor=True)) is not None:
+                _trocar_id_do_pendente(s, antigo, g)  # o banco deu id novo ao mesmo pendente
+                pendentes.remove(antigo)
                 continue
+            if g.real and g.total_compra is not None:
+                for cheio in _pendentes_que_viraram_parcelas(pendentes, g):
+                    cheio.desfeito = True
+                    s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=cheio.id, acao="desfazer",
+                                    dados={"motivo": "pendente virou compra parcelada", "id_externo": g.id_externo},
+                                    autor=AUTOR))
+                    pendentes.remove(cheio)
             categoria = (g.generica and _categoria_da_loja(lojas, g.descricao)) or g.categoria
             conferido = primeira or not g.real
             duplicata = _duplicata(s, g, usados, primeira) if g.real else None
@@ -490,31 +512,57 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
     return novos, len(gastos) - novos
 
 
-def _pendente_do_par(pendentes: list[Gasto], g: GastoNovo) -> Gasto | None:
-    """O gasto pendente que esta transação confirmada fecha: o mesmo id do Pluggy; senão a mesma forma de pagamento e
-    loja até 3 dias antes ou depois, com o mesmo valor antes e a data mais perto depois (o valor pode mudar na
-    confirmação, como na compra em moeda estrangeira)."""
-    mesmo_id = PREFIXO_PENDENTE + g.id_externo.removeprefix("pluggy:")
-    for p in pendentes:
-        if p.id_externo == mesmo_id:
-            return p
+def _pendente_do_par(pendentes: list[Gasto], g: GastoNovo, mesmo_valor: bool = False) -> Gasto | None:
+    """O gasto pendente (vivo, que o banco não manda mais) desta transação: a mesma forma de pagamento e loja até 3 dias
+    antes ou depois, com o mesmo valor antes e a data mais perto depois (o valor pode mudar na confirmação, como na
+    compra em moeda estrangeira). O par pelo mesmo id do Pluggy é feito antes, em gravar."""
     loja = nome_da_loja(g.descricao)
     candidatos = [p for p in pendentes if p.forma_pagamento == g.forma_pagamento
-                  and abs((p.data - g.data).days) <= DIAS_DUPLICATA and mesma_loja(loja, nome_da_loja(p.descricao))]
+                  and abs((p.data - g.data).days) <= DIAS_DUPLICATA and mesma_loja(loja, nome_da_loja(p.descricao))
+                  and (not mesmo_valor or p.valor == g.valor)]
     candidatos.sort(key=lambda p: (p.valor != g.valor, abs((p.data - g.data).days), p.id))
     return candidatos[0] if candidatos else None
 
 
+def _pendentes_que_viraram_parcelas(pendentes: list[Gasto], g: GastoNovo) -> list[Gasto]:
+    """Pendente de valor cheio (sem os dados da parcela) que o banco confirmou como compra parcelada: mesma forma e loja,
+    até 3 dias da data da compra e o valor total com até R$ 1 de diferença."""
+    loja = nome_da_loja(g.descricao)
+    return [p for p in pendentes if p.forma_pagamento == g.forma_pagamento and g.compra is not None
+            and abs((p.data - g.compra).days) <= DIAS_DUPLICATA and abs(p.valor - g.total_compra) <= 1
+            and mesma_loja(loja, nome_da_loja(p.descricao))][:1]
+
+
+def _trocar_id_do_pendente(s, atual: Gasto, g: GastoNovo) -> None:
+    s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=atual.id, acao="confirmar",
+                    dados={"pendente": True, "id_externo": g.id_externo, "id_externo_anterior": atual.id_externo},
+                    autor=AUTOR))
+    atual.id_externo = g.id_externo
+
+
+def _desfeito_por_vencimento(s, atual: Gasto) -> bool:
+    ultima = s.scalar(select(Auditoria).where(Auditoria.tabela == "gastos", Auditoria.registro_id == atual.id,
+                                              Auditoria.acao == "desfazer").order_by(Auditoria.id.desc()).limit(1))
+    return ultima is not None and ultima.autor == AUTOR and (ultima.dados or {}).get("motivo") == MOTIVO_PENDENTE_VENCIDO
+
+
 def _confirmar_pendente(s, atual: Gasto, g: GastoNovo) -> None:
     """A pendente vira a confirmada: id, data e valor passam a ser os do banco (auditoria "confirmar", com os
-    anteriores). Categoria e conferência do dono ficam."""
+    anteriores). Categoria e conferência do dono ficam, menos quando o valor muda (volta a conferir). Desfeita pelo
+    dono continua desfeita; desfeita pelo worker por vencimento volta."""
     dados: dict = {"pendente": False, "id_externo": g.id_externo, "id_externo_anterior": atual.id_externo}
+    if atual.desfeito and _desfeito_por_vencimento(s, atual):
+        atual.desfeito = False
+        dados["desfeito"] = False
     if atual.data != g.data:
         dados.update(data=g.data.isoformat(), data_anterior=atual.data.isoformat())
         atual.data = g.data
     if atual.valor != g.valor:
         dados.update(valor=str(g.valor), valor_anterior=str(atual.valor))
         atual.valor = g.valor
+        if atual.conferido:
+            atual.conferido = False
+            dados["conferido"] = False
     atual.id_externo = g.id_externo
     s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=atual.id, acao="confirmar", dados=dados,
                     autor=AUTOR))
@@ -530,7 +578,7 @@ def desfazer_pendentes_vencidos(bancos: Bancos, hoje: date) -> int:
                                                Gasto.desfeito.is_(False), Gasto.data < limite)):
             g.desfeito = True
             s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=g.id, acao="desfazer",
-                            dados={"motivo": "pendente não confirmou no banco em 45 dias"}, autor=AUTOR))
+                            dados={"motivo": MOTIVO_PENDENTE_VENCIDO}, autor=AUTOR))
             desfeitos += 1
     return desfeitos
 

@@ -1087,7 +1087,10 @@ nem trecho longo; senha, token e chave nunca. Fato medível ainda não registrad
 5. **Qualquer status entra** (Leonardo, 2026-12-05; antes, só `POSTED`). A pendente (o cartão fica `PENDING` até a
    fatura fechar) entra a conferir. Quando o banco confirma, o mesmo gasto passa a ser o confirmado (mesmo id do
    Pluggy; ou a mesma forma e loja até 3 dias de distância), com a data e o valor do banco e auditoria "confirmar";
-   não duplica. Pendente que não confirma em 45 dias é desfeito, com auditoria do worker.
+   não duplica. Se o valor mudar, volta a conferir; a categoria do dono fica. Pendente que não confirma em 45 dias é
+   desfeito, com auditoria do worker, e volta se a confirmação chegar depois. Desfeito pelo dono continua desfeito.
+   Pendente de valor cheio que o banco confirma parcelado é desfeito e dá lugar às parcelas (regra 6). Pendente que
+   muda de id no banco (mesma forma, loja e valor até 3 dias) continua o mesmo gasto.
 6. **Parcela:** a compra parcelada entra com todas as parcelas, inclusive as futuras, uma por mês, com o número como
    o banco mostra ("(02/12)") no fim da descrição. A futura entra marcada `previsto`; quando a real chega, a marca
    sai e a data e o valor passam a ser os do banco (não duplica, mesmo com centavos diferentes). Parcela prevista que não chega até 40 dias depois da data é
@@ -1109,7 +1112,7 @@ nem trecho longo; senha, token e chave nunca. Fato medível ainda não registrad
 9. **Histórico:** a primeira sincronização traz os últimos 12 meses, já conferidos, com a categoria sugerida. As
    parcelas futuras também entram conferidas. Só o gasto novo das sincronizações seguintes pede conferência.
 10. **Horário:** o Meu Pluggy atualiza o banco a cada 24 horas; não é na hora da compra. O worker busca às 00:00,
-    06:00, 12:00 e 18:00 e relê os últimos **45 dias** (antes 7; mudado em 2026-12-05), ou desde a última
+    06:00, 12:00 e 18:00 e relê os últimos **50 dias** (antes 7; mudado em 2026-12-05), ou desde a última
     sincronização boa, se ela for mais velha; o `id_externo` impede duplicata.
 11. **Gravou, fica.** Se o banco mudar a transação depois, o gasto não muda. Nada é apagado; desfazer continua
     marcando `desfeito`.
@@ -1179,7 +1182,8 @@ confirmada mais de 7 dias depois da data nunca é lida de novo e se perde.
 Proposta: a regra 10 passa a reler os **últimos 45 dias** (uma fatura inteira e folga), nas duas contas. O
 `id_externo` continua impedindo duplicata; o custo é uma leitura maior no Pluggy, 4 vezes por dia.
 
-Decisão do Leonardo: sim, e "inclua qualquer status de gasto" (regra 5). Como a pendente vira confirmada, o prazo de 45
+Decisão do Leonardo: sim, e "inclua qualquer status de gasto" (regra 5). Depois do revisor (2026-12-05), a releitura
+ficou em 50 dias, maior que os 45 do prazo do pendente, para a confirmação tardia ainda ser lida. Como a pendente vira confirmada, o prazo de 45
 dias para desfazer a que não confirma e o par por loja e forma são do Opus 5.5 (o Leonardo pode vetar). A conta
 corrente sem nada depois de 2026-11-28 estava certa: ele não usou a conta desde então.
 

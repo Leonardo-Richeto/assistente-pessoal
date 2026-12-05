@@ -371,18 +371,18 @@ def test_rodar_de_novo_nao_duplica_e_a_parcela_real_nao_repete(bancos, url):
     api = ApiFalsa(transacoes)
     r = _sincronizar(bancos, api, agora=AGORA + timedelta(days=16))
     assert (r.primeira, r.novos, r.ja_existiam) == (False, 0, 8)  # a 4/10 real e a projetada viram uma
-    # Parado 16 dias: a releitura de 45 dias já cobre desde a última sincronização boa.
-    assert api.desdes() == {str((AGORA + timedelta(days=16)).date() - timedelta(days=45))}
+    # Parado 16 dias: a releitura de 50 dias já cobre desde a última sincronização boa.
+    assert api.desdes() == {str((AGORA + timedelta(days=16)).date() - timedelta(days=50))}
     gastos = _gastos(url)
     assert len(gastos) == 8
     assert [g.previsto for g in gastos[:3]] == [False, False, True]  # a 04/10 chegou: deixou de ser prevista
 
 
-def test_rodada_seguinte_le_45_dias(bancos):
+def test_rodada_seguinte_le_50_dias(bancos):
     _sincronizar(bancos, ApiFalsa({}))
     api = ApiFalsa({})
     _sincronizar(bancos, api, agora=AGORA + timedelta(hours=6))
-    assert api.desdes() == {str(AGORA.date() - timedelta(days=45))}
+    assert api.desdes() == {str(AGORA.date() - timedelta(days=50))}
 
 
 def test_parado_mais_de_45_dias_le_desde_a_ultima_boa(bancos):
@@ -697,3 +697,67 @@ def test_aviso_pluggy(url, rodadas, aviso):
     with Session(create_engine(url)) as s:
         texto = vault._aviso_pluggy(s, AGORA)
     assert (texto is None) if aviso is None else texto.startswith(aviso)
+
+
+def _pendente_gravado(bancos, id="pe9", valor=40, dia="2026-10-25", descricao="Mercado Sintético"):
+    _sincronizar(bancos, ApiFalsa({}))
+    pend = _t(id, valor, dia, "10000000", status="PENDING", descricao=descricao)
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend]}), agora=AGORA + timedelta(hours=6))
+    return pend
+
+
+def test_pendente_desfeito_pelo_dono_continua_desfeito_ao_confirmar(bancos, url):
+    pend = _pendente_gravado(bancos)
+    with Session(create_engine(url)) as s, s.begin():
+        s.scalars(select(Gasto)).one().desfeito = True
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend | {"status": "POSTED"}]}), agora=AGORA + timedelta(days=10))
+    [g] = _gastos(url)
+    assert (g.id_externo, g.desfeito) == ("pluggy:pe9", True)
+
+
+def test_pendente_desfeito_por_vencimento_volta_se_confirmar_depois(bancos, url):
+    pend = _pendente_gravado(bancos)
+    r = _sincronizar(bancos, ApiFalsa({}), agora=datetime(2026, 12, 10, 6, 0, tzinfo=TZ))  # 46 dias
+    assert r.pendentes_desfeitos == 1
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend | {"status": "POSTED"}]}),
+                 agora=datetime(2026, 12, 11, 6, 0, tzinfo=TZ))  # ainda dentro dos 50 dias da releitura
+    [g] = _gastos(url)
+    assert (g.id_externo, g.desfeito) == ("pluggy:pe9", False)
+
+
+def test_pendente_no_dia_45_ainda_nao_e_desfeito(bancos, url):
+    _pendente_gravado(bancos)
+    assert _sincronizar(bancos, ApiFalsa({}), agora=datetime(2026, 12, 9, 6, 0, tzinfo=TZ)).pendentes_desfeitos == 0
+
+
+def test_pendente_de_valor_cheio_que_vira_parcelas_e_desfeito(bancos, url):
+    _pendente_gravado(bancos, id="pe8", valor=1200, dia="2026-10-20", descricao="Loja Sintética")
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [
+        _parcela("po8", 100, "2026-10-20", 1, 12, compra="2026-10-20T03:00:00.000Z")]}), agora=AGORA + timedelta(days=10))
+    gastos = _gastos(url)
+    [cheio] = [g for g in gastos if g.id_externo == "pluggy-pendente:pe8"]
+    assert cheio.desfeito and len([g for g in gastos if not g.desfeito]) == 12
+
+
+def test_pendente_que_muda_de_id_nao_duplica(bancos, url):
+    a = _pendente_gravado(bancos, id="pa")
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [a | {"id": "pb"}]}), agora=AGORA + timedelta(hours=12))
+    [g] = _gastos(url)
+    assert g.id_externo == "pluggy-pendente:pb"
+
+
+def test_confirmacao_com_valor_novo_volta_a_conferir_e_mantem_a_categoria(bancos, url):
+    _pendente_gravado(bancos, id="pe6", valor=100, descricao="Hotel Sintético")
+    with Session(create_engine(url)) as s, s.begin():
+        g = s.scalars(select(Gasto)).one()
+        g.conferido, g.categoria = True, "lazer"
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("po6", 104.5, "2026-10-26", descricao="Hotel Sintético")]}),
+                 agora=AGORA + timedelta(days=10))
+    [g] = _gastos(url)
+    assert (g.valor, g.categoria, g.conferido) == (Decimal("104.50"), "lazer", False)
+
+
+def test_pendente_na_primeira_sincronizacao_entra_conferido(bancos, url):
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("pp1", 10, "2026-10-25", status="PENDING")]}))
+    [g] = _gastos(url)
+    assert g.conferido and g.id_externo == "pluggy-pendente:pp1"
