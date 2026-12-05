@@ -334,7 +334,8 @@ Ficha 23. Ferramentas de monitorar e controlar o i7, sem comando livre. Passo a 
   `consultar_logs_servico`, `controlar_servico` e `controlar_i7`, com testes
 - [ ] ⚑ 13.2 Leonardo: deploy no i7 (`CONTROLE_TOKEN`, perfil `controle`) e teste pelo app
 - [ ] ⚑ 13.3 Leonardo: BIOS "After Power Loss = Power On" e o teste da tomada pela Alexa (`docs/CONTROLE.md`)
-- [ ] 13.4 Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
+- [x] 13.4 Pluggy: pendente entra (cartão até a fatura fechar) e releitura de 45 dias (Ficha 10, regras 5 e 10, 2026-12-05)
+- [ ] 13.5 Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
 
 ## Melhorias anotadas (Leonardo, 2026-10-18)
 Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 de `decisoes-do-vault`): campo

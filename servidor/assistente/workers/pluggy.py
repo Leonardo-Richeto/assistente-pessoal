@@ -37,7 +37,9 @@ WORKER = "pluggy"
 AUTOR = "worker:pluggy"
 URL_PLUGGY = "https://api.pluggy.ai"
 DIAS_HISTORICO = 365  # primeira sincronização (regra 9)
-DIAS_RELEITURA = 7  # sincronizações seguintes (regra 10)
+DIAS_RELEITURA = 45  # sincronizações seguintes: uma fatura inteira e folga (regra 10, mudada em 2026-12-05)
+DIAS_PENDENTE = 45  # pendente que não confirma em 45 dias é desfeito (regra 5)
+PREFIXO_PENDENTE = "pluggy-pendente:"
 DIAS_DUPLICATA = 3  # gasto manual com o mesmo valor até 3 dias antes ou depois (regra 14)
 DIAS_PARCELA_ATRASADA = 40  # parcela prevista que não chega até 40 dias depois da data é desfeita (regra 6)
 TAMANHO_DESCRICAO = 200
@@ -241,12 +243,12 @@ class GastoNovo:
     real: bool = True
     # O Pluggy disse só "Shopping": a categoria da mesma loja no histórico ganha da sugestão (regra 7).
     generica: bool = False
+    # Ainda `PENDING` no banco (cartão até a fatura fechar): entra já e é confirmado depois (regra 5).
+    pendente: bool = False
 
 
 def motivo_fora(conta: dict, t: dict) -> str | None:
-    """Por que a transação não vira gasto (regras 3 a 5), ou None se vira."""
-    if t.get("status") not in (None, "POSTED"):
-        return "pendente"
+    """Por que a transação não vira gasto (regras 3 e 4), ou None se vira. Qualquer status entra (regra 5)."""
     if t.get("type") != "DEBIT":
         return "entrada"
     codigo = str(t.get("categoryId") or "")
@@ -368,7 +370,11 @@ def converter(conta: dict, t: dict, banco: str, tz: ZoneInfo) -> tuple[list[Gast
     cartao = t.get("creditCardMetadata") or {}
     numero, total = cartao.get("installmentNumber"), cartao.get("totalInstallments")
     if not (isinstance(numero, int) and isinstance(total, int) and 1 <= numero <= total and total > 1):
-        return [GastoNovo(f"pluggy:{t['id']}", data, valor, descricao_de(t), categoria, forma, generica=generica)], None
+        # A pendente tem id próprio: quando confirmar, o gasto dela troca para o id da confirmada (gravar).
+        pendente = t.get("status") == "PENDING"
+        id_externo = f"{PREFIXO_PENDENTE if pendente else 'pluggy:'}{t['id']}"
+        return [GastoNovo(id_externo, data, valor, descricao_de(t), categoria, forma, generica=generica,
+                          pendente=pendente)], None
 
     base = _PARCELA_NA_DESCRICAO.sub("", descricao_de(t)).strip() or "compra parcelada"
     compra = cartao.get("purchaseDate")
@@ -398,6 +404,7 @@ class Resultado:
     fora: dict[str, int]
     primeira: bool
     previstas_desfeitas: int = 0
+    pendentes_desfeitos: int = 0
 
 
 def ler(cliente: ClientePluggy, item_ids: list[str], desde: date, ate: date, banco: str,
@@ -437,6 +444,11 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
         for i in range(0, len(ids), 500):
             existentes |= {g.id_externo: g for g in s.scalars(select(Gasto).where(Gasto.id_externo.in_(ids[i:i + 500])))}
         usados: set[int] = set()
+        # Pendentes gravados e ainda não confirmados; os que o banco ainda manda como pendentes ficam fora do par.
+        ainda_pendentes = {g.id_externo for g in gastos if g.pendente}
+        pendentes = [p for p in s.scalars(select(Gasto).where(
+            Gasto.id_externo.startswith(PREFIXO_PENDENTE, autoescape=True), Gasto.desfeito.is_(False)))
+            if p.id_externo not in ainda_pendentes]
         lojas = (_historico_das_lojas(s, gastos, existentes)
                  if any(g.generica and g.id_externo not in existentes for g in gastos) else [])
         for g in gastos:
@@ -452,6 +464,11 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
                     atual.previsto = False
                     s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=atual.id, acao="confirmar",
                                     dados=dados, autor=AUTOR))
+                continue
+            if not g.pendente and g.id_externo.startswith("pluggy:") and \
+                    (par := _pendente_do_par(pendentes, g)) is not None:
+                _confirmar_pendente(s, par, g)
+                pendentes.remove(par)
                 continue
             categoria = (g.generica and _categoria_da_loja(lojas, g.descricao)) or g.categoria
             conferido = primeira or not g.real
@@ -471,6 +488,51 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
                             autor=AUTOR))
             novos += 1
     return novos, len(gastos) - novos
+
+
+def _pendente_do_par(pendentes: list[Gasto], g: GastoNovo) -> Gasto | None:
+    """O gasto pendente que esta transação confirmada fecha: o mesmo id do Pluggy; senão a mesma forma de pagamento e
+    loja até 3 dias antes ou depois, com o mesmo valor antes e a data mais perto depois (o valor pode mudar na
+    confirmação, como na compra em moeda estrangeira)."""
+    mesmo_id = PREFIXO_PENDENTE + g.id_externo.removeprefix("pluggy:")
+    for p in pendentes:
+        if p.id_externo == mesmo_id:
+            return p
+    loja = nome_da_loja(g.descricao)
+    candidatos = [p for p in pendentes if p.forma_pagamento == g.forma_pagamento
+                  and abs((p.data - g.data).days) <= DIAS_DUPLICATA and mesma_loja(loja, nome_da_loja(p.descricao))]
+    candidatos.sort(key=lambda p: (p.valor != g.valor, abs((p.data - g.data).days), p.id))
+    return candidatos[0] if candidatos else None
+
+
+def _confirmar_pendente(s, atual: Gasto, g: GastoNovo) -> None:
+    """A pendente vira a confirmada: id, data e valor passam a ser os do banco (auditoria "confirmar", com os
+    anteriores). Categoria e conferência do dono ficam."""
+    dados: dict = {"pendente": False, "id_externo": g.id_externo, "id_externo_anterior": atual.id_externo}
+    if atual.data != g.data:
+        dados.update(data=g.data.isoformat(), data_anterior=atual.data.isoformat())
+        atual.data = g.data
+    if atual.valor != g.valor:
+        dados.update(valor=str(g.valor), valor_anterior=str(atual.valor))
+        atual.valor = g.valor
+    atual.id_externo = g.id_externo
+    s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=atual.id, acao="confirmar", dados=dados,
+                    autor=AUTOR))
+
+
+def desfazer_pendentes_vencidos(bancos: Bancos, hoje: date) -> int:
+    """Pendente que o banco não confirmou em 45 dias (compra cancelada, pré-autorização que caiu): desfeito, com
+    auditoria (regra 5). Nada é apagado."""
+    limite = hoje - timedelta(days=DIAS_PENDENTE)
+    desfeitos = 0
+    with bancos.escrita.begin() as s:
+        for g in s.scalars(select(Gasto).where(Gasto.id_externo.startswith(PREFIXO_PENDENTE, autoescape=True),
+                                               Gasto.desfeito.is_(False), Gasto.data < limite)):
+            g.desfeito = True
+            s.add(Auditoria(ferramenta="worker_pluggy", tabela="gastos", registro_id=g.id, acao="desfazer",
+                            dados={"motivo": "pendente não confirmou no banco em 45 dias"}, autor=AUTOR))
+            desfeitos += 1
+    return desfeitos
 
 
 def _historico_das_lojas(s, gastos: list[GastoNovo], existentes: dict) -> list[tuple[str, str]]:
@@ -561,14 +623,16 @@ def sincronizar(bancos: Bancos, cliente: ClientePluggy, cfg: ConfigPluggy, agora
         gastos, fora = ler(cliente, cfg.pluggy_item_ids, desde, hoje, cfg.pluggy_nome_banco, tz)
         novos, ja = gravar(bancos, gastos, primeira)
         desfeitas = desfazer_previstas_vencidas(bancos, hoje)
+        pendentes_desfeitos = desfazer_pendentes_vencidos(bancos, hoje)
     except Exception as e:
         erro = str(e) if isinstance(e, ErroPluggy) else f"falha inesperada ({type(e).__name__})"
         _anotar(bancos, inicio, ok=False, novos=0, erro=erro[:TAMANHO_ERRO])
         raise
     _anotar(bancos, inicio, ok=True, novos=novos, erro=None)
-    log.info("pluggy: %d novos, %d já existiam, %d parcelas previstas desfeitas, fora: %s%s", novos, ja, desfeitas,
-             dict(fora), " (primeira)" if primeira else "")
-    return Resultado(novos=novos, ja_existiam=ja, fora=dict(fora), primeira=primeira, previstas_desfeitas=desfeitas)
+    log.info("pluggy: %d novos, %d já existiam, %d parcelas previstas desfeitas, %d pendentes desfeitos, fora: %s%s",
+             novos, ja, desfeitas, pendentes_desfeitos, dict(fora), " (primeira)" if primeira else "")
+    return Resultado(novos=novos, ja_existiam=ja, fora=dict(fora), primeira=primeira, previstas_desfeitas=desfeitas,
+                     pendentes_desfeitos=pendentes_desfeitos)
 
 
 def _anotar(bancos: Bancos, inicio: datetime, ok: bool, novos: int, erro: str | None) -> None:

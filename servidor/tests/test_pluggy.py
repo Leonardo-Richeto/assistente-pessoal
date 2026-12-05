@@ -151,7 +151,6 @@ def _converter(t, conta=CONTA_CORRENTE):
 
 
 @pytest.mark.parametrize("t,conta,motivo", [
-    (_t("p", -10, "2026-10-20", status="PENDING"), CONTA_CORRENTE, "pendente"),
     (_t("e", 3000, "2026-10-05", tipo="CREDIT", descricao="Salário"), CONTA_CORRENTE, "entrada"),
     (_t("es", -50, "2026-10-05", tipo="CREDIT", descricao="Estorno"), CARTAO, "entrada"),
     (_t("f", -2300, "2026-10-10", "05100000", descricao="Pagamento de fatura"), CONTA_CORRENTE, "pagamento de fatura"),
@@ -372,18 +371,80 @@ def test_rodar_de_novo_nao_duplica_e_a_parcela_real_nao_repete(bancos, url):
     api = ApiFalsa(transacoes)
     r = _sincronizar(bancos, api, agora=AGORA + timedelta(days=16))
     assert (r.primeira, r.novos, r.ja_existiam) == (False, 0, 8)  # a 4/10 real e a projetada viram uma
-    # Parado 16 dias: lê desde a última sincronização boa, com 1 dia de folga.
-    assert api.desdes() == {str(AGORA.date() - timedelta(days=1))}
+    # Parado 16 dias: a releitura de 45 dias já cobre desde a última sincronização boa.
+    assert api.desdes() == {str((AGORA + timedelta(days=16)).date() - timedelta(days=45))}
     gastos = _gastos(url)
     assert len(gastos) == 8
     assert [g.previsto for g in gastos[:3]] == [False, False, True]  # a 04/10 chegou: deixou de ser prevista
 
 
-def test_rodada_seguinte_le_so_7_dias(bancos):
+def test_rodada_seguinte_le_45_dias(bancos):
     _sincronizar(bancos, ApiFalsa({}))
     api = ApiFalsa({})
     _sincronizar(bancos, api, agora=AGORA + timedelta(hours=6))
-    assert api.desdes() == {str(AGORA.date() - timedelta(days=7))}
+    assert api.desdes() == {str(AGORA.date() - timedelta(days=45))}
+
+
+def test_parado_mais_de_45_dias_le_desde_a_ultima_boa(bancos):
+    _sincronizar(bancos, ApiFalsa({}))
+    api = ApiFalsa({})
+    _sincronizar(bancos, api, agora=AGORA + timedelta(days=60))
+    assert api.desdes() == {str(AGORA.date() - timedelta(days=1))}
+
+
+# ---------------- Pendentes (regra 5, mudada em 2026-12-05) ----------------
+
+
+def test_pendente_entra_como_gasto(bancos, url):
+    _sincronizar(bancos, ApiFalsa({}))
+    r = _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("pe1", 40, "2026-10-25", "10000000", status="PENDING",
+                                                            descricao="Mercado Sintético")]}),
+                     agora=AGORA + timedelta(hours=6))
+    assert r.novos == 1 and "pendente" not in r.fora
+    [g] = _gastos(url)
+    assert g.id_externo == "pluggy-pendente:pe1" and not g.conferido and g.valor == Decimal("40.00")
+
+
+def test_pendente_confirmada_com_o_mesmo_id_nao_duplica(bancos, url):
+    _sincronizar(bancos, ApiFalsa({}))
+    pend = _t("pe2", 40, "2026-10-25", "10000000", status="PENDING", descricao="Mercado Sintético")
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend]}), agora=AGORA + timedelta(hours=6))
+    r = _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend | {"status": "POSTED"}]}), agora=AGORA + timedelta(days=10))
+    assert r.novos == 0
+    [g] = _gastos(url)
+    assert g.id_externo == "pluggy:pe2" and not g.desfeito
+    with Session(create_engine(url)) as s:
+        [a] = s.scalars(select(Auditoria).where(Auditoria.acao == "confirmar")).all()
+    assert a.dados == {"pendente": False, "id_externo": "pluggy:pe2", "id_externo_anterior": "pluggy-pendente:pe2"}
+
+
+def test_pendente_confirmada_com_outro_id_e_outro_valor(bancos, url):
+    _sincronizar(bancos, ApiFalsa({}))
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("pe3", 100, "2026-10-25", status="PENDING",
+                                                       descricao="Hotel Sintético")]}), agora=AGORA + timedelta(hours=6))
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("po3", 104.5, "2026-10-26", descricao="Hotel Sintético")]}),
+                 agora=AGORA + timedelta(days=10))
+    [g] = _gastos(url)
+    assert (g.id_externo, g.valor, g.data) == ("pluggy:po3", Decimal("104.50"), date(2026, 10, 26))
+
+
+def test_pendente_que_o_banco_ainda_manda_nao_e_par_de_outra_compra(bancos, url):
+    _sincronizar(bancos, ApiFalsa({}))
+    pend = _t("pe4", 30, "2026-10-25", status="PENDING", descricao="Padaria Sintética")
+    outra = _t("po4", 30, "2026-10-24", descricao="Padaria Sintética")
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend]}), agora=AGORA + timedelta(hours=6))
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [pend, outra]}), agora=AGORA + timedelta(hours=12))
+    assert sorted(g.id_externo for g in _gastos(url)) == ["pluggy-pendente:pe4", "pluggy:po4"]
+
+
+def test_pendente_que_nao_confirma_em_45_dias_e_desfeito(bancos, url):
+    _sincronizar(bancos, ApiFalsa({}))
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": [_t("pe5", 80, "2026-10-25", status="PENDING",
+                                                       descricao="Posto Sintético")]}), agora=AGORA + timedelta(hours=6))
+    r = _sincronizar(bancos, ApiFalsa({}), agora=datetime(2026, 12, 10, 6, 0, tzinfo=TZ))
+    assert r.pendentes_desfeitos == 1
+    [g] = _gastos(url)
+    assert g.desfeito
 
 
 def test_parcela_com_centavos_diferentes_nao_duplica(bancos, url):
