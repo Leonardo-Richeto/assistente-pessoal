@@ -948,3 +948,43 @@ Wi-Fi → Configurar DNS → Manual, com o IP do i7.
 - [ ] R5. **Plano B (i7 fora do ar e a casa sem internet):** do Mac, `python3 -I rede/scripts/dns-casa.py roteador`.
       Sem o Mac: painel do roteador → Rede local → DHCP → DNS "Desabilitado" → Salvar. Depois, desligue e ligue o
       Wi-Fi dos aparelhos.
+
+### Casa (12.3) — Home Assistant e Alexa no i7
+
+Saída do assistente pela Alexa (Ficha 21): o Home Assistant fala com a Amazon pela Alexa Media Player (API não
+oficial, login por cookie), e o assistente chama a API dele para anunciar, tocar música e parar. Projeto Docker
+Compose próprio (`casa/`), estado em `/srv/casa`. Painel (8123) só no loopback e no IP de casa do i7, nunca no Funnel.
+A integração entra pelo `casa/scripts/preparar.sh`, com versão e hash fixos em `casa/scripts/comum.sh` (sem HACS).
+
+- [ ] H1. Estado e `.env` no i7:
+      ```bash
+      sudo mkdir -p /srv/casa && sudo chown "$USER": /srv/casa && chmod 700 /srv/casa
+      cd /srv/assistente/app && git pull
+      cp casa/.env.example /srv/casa/.env && chmod 600 /srv/casa/.env
+      nano /srv/casa/.env   # ENDERECO_LAN=<IP de casa do i7>
+      ```
+      O `.env.example` do assistente ganhou `HA_URL`, `HA_TOKEN`, `HA_ALEXA_AVISO`, `HA_ALEXA_PLAYER` e `CASA_CONFIG`.
+      Acrescente as cinco linhas, vazias, no `.env` das duas instâncias (`/srv/assistente` e `/srv/assistente-nathalia`),
+      senão o `atualizar.sh` recusa seguir.
+- [ ] H2. Subir: `CASA_HOME=/srv/casa bash casa/scripts/preparar.sh`. Ele baixa a Alexa Media Player, confere o hash e
+      sobe o Home Assistant. Num aparelho da rede de casa, abra `http://<IP de casa do i7>:8123`:
+      1. Crie o usuário (nome `leonardo`, senha nova; guarde no app Senhas). Local: Brasil; fuso São Paulo; sem análise.
+      2. Configurações › Sistema › Rede: "URL local" = `http://<IP de casa do i7>:8123` (o login da Amazon volta
+         para ela).
+      3. Configurações › Dispositivos e serviços › Adicionar integração › "Alexa Media Player" (campos conferidos na
+         5.24.0 em 2026-12-04): `url` = `amazon.com.br`; `email` e `password` da Amazon; `otp_secret` = a chave do app
+         autenticador (a do QR da verificação em duas etapas, sem espaços); `hass_url` = `http://<IP de casa do i7>:8123`.
+         O resto fica como vem. Na tela seguinte, entre na Amazon pela página que o Home Assistant abre.
+      4. Confira que o Echo Dot aparece como `media_player.<nome>` e que existe o serviço `notify.alexa_media_<nome>`
+         (Ferramentas de desenvolvedor › Ações).
+      5. Perfil do usuário › Segurança › "Tokens de acesso de longa duração" › Criar, nome `assistente`.
+      Rode o `preparar.sh` de novo: a conferência tem de dar "api: ok", "cadastro: feito" e a versão da integração.
+- [ ] H3. Ferramentas no assistente do Leonardo (não na Nathalia): no `/srv/assistente/.env`, acrescente
+      `:deploy/casa/casa.yml` ao `COMPOSE_FILE` e preencha `HA_URL=http://homeassistant:8123`, `HA_TOKEN` (o token do
+      H2.5; cópia oficial em `/srv/segredos/.env`, Ficha 20), `HA_ALEXA_AVISO=alexa_media_<nome>`,
+      `HA_ALEXA_PLAYER=media_player.<nome>` e `CASA_CONFIG=/srv/casa/config` (backup cifrado, Ficha 21 regra 7).
+      Rode `bash scripts/atualizar.sh --so assistente`. Pelo app, de dia: "fala na Alexa: teste do assistente".
+- [ ] H4. Medir a RAM: `docker stats --no-stream casa-homeassistant-1` depois de 1 dia no ar; anotar na Fase 12.
+- [ ] H5. **Se a Alexa parar de responder** (a Amazon mudou algo ou o cookie venceu): o erro da ferramenta diz
+      "o Home Assistant recusou". No painel, a integração mostra "reautenticar"; entre de novo como no H2.3. Se a
+      Amazon quebrar a integração por dias, veja se há versão nova da Alexa Media Player e troque em `comum.sh`.

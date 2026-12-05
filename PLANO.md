@@ -245,7 +245,22 @@ para a Fase 6b (fábrica de ferramentas).
 - [ ] 8.1 Celular Android barato dedicado, com chip próprio, ligado no carregador e no Wi-Fi de casa (número só do agente)
 - [ ] ⚑ 8.2 API própria de WhatsApp, parecida com o WAHA, usando o repositório "reverse engineering anything" (REA) do GitHub como base para a engenharia reversa, rodando em casa; substitui o WAHA da fase 6
 - [ ] 8.3 Envio e recebimento de áudio (TTS local, ex.: Piper; transcrição), imagens e arquivos
-- [ ] 8.4 Canal Telegram (bot oficial, allowlist do Leonardo)
+- [ ] 8.4 Canal Telegram (bot oficial, allowlist do Leonardo). Plano de 2026-12-03, sem ficha ainda (o Leonardo
+  pediu para esperar): **channels** do Claude Code (prévia de pesquisa; plugin `telegram@claude-plugins-official`,
+  login do plano Pro, sem API paga, D10). O Claude Code roda num container `telegram/` sem Bash, Read, Write, Edit e
+  WebFetch, sem volume do host e sem socket do Docker: só as ferramentas `mcp__assistente__*` (regra "sem shell no
+  i7" de 2026-10-17). RAM estimada 250–500 MB, não medida. WhatsApp não tem plugin de channels.
+  - [ ] ⚑ 8.4.1 Ficha "Canal Telegram" (proposta): quem fala, quais ferramentas o canal vê (recomendação: só leitura
+    e registros, sem Paperless nem DNS), confirmação de escrita no Telegram, reinício diário, mensagem com a sessão fora
+  - [ ] ⚑ 8.4.2 Login do Claude Code no MCP (D14): hoje o servidor recusa callback `localhost`
+    (`servidor/tests/test_auth.py`); proposta: aceitar só para o cliente do Claude Code e logar uma vez por túnel SSH
+  - [ ] 8.4.3 Container `telegram/`: Claude Code e plugin com versão fixa (sem atualização automática), Bun,
+    `tty: true`, `settings.json` com a lista de ferramentas, `claude setup-token` e token do bot no `.env`. Testar se o
+    channels aceita o token do `setup-token` e se roda sem terminal conectado; medir a RAM no Mac
+  - [ ] 8.4.4 Bot no BotFather, pareamento do ID do Leonardo, `policy allowlist`; outra conta é ignorada
+  - [ ] 8.4.5 Testes no Mac: gasto, ponto, desfazer e tentativa de injeção ("rode ls"); auditoria com o cliente certo
+  - [ ] 8.4.6 i7: roteiro em `docs/IMPLANTACAO.md` "Telegram (8.4)", sobe no boot, reinício diário às 05:00
+  - [ ] 8.4.7 Alerta de container caído e uma semana medindo RAM e cota do Pro
 - [ ] 8.5 Canal Discord (bot, servidor privado)
 - Todos os canais falam com o MESMO servidor MCP; nenhum acesso novo ao banco por fora dele.
 
@@ -294,6 +309,33 @@ Docker Compose próprio em `cameras/`, gravações em `/srv/cameras` no SSD.
 - [ ] 11.4 (adiada, Leonardo, 2026-11-22: fora de casa usa o app Mibo; entra na ideia do acesso externo único) Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
 - [ ] 11.5 Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
 
+## Fase 12 — Alexa (Leonardo, 2026-12-04)
+Echo Dot 4ª geração (B7W64E). Saída (falar, tocar música) pelo Home Assistant com Alexa Media Player; entrada por
+skill própria e fila SQS, sem nada exposto no i7. Fichas 21 e 22 (proposta). Contexto: vault `10-projetos/alexa-saida/`.
+- [x] 12.1 Fichas 21 e 22 aprovadas pelo Leonardo (2026-12-04)
+- [x] 12.2 Ferramentas `falar_na_alexa`, `tocar_na_alexa`, `parar_alexa` (`servidor/assistente/alexa.py`), com testes
+  contra um Home Assistant falso (2026-12-04); falta a prova com o Home Assistant real (12.4)
+- [x] 12.3 Pasta `casa/`: Home Assistant 2026.12.0 com digest fixo, rede `casa-assistente` como a `rede/`, Alexa
+  Media Player 5.24.0 por zip com hash fixo (sem HACS), backup cifrado da configuração (`CASA_CONFIG`) e roteiro H1–H5
+  em `docs/IMPLANTACAO.md` "Casa (12.3)". Testado no Mac em 2026-12-04: sobe saudável, conferência ok, formulário da
+  integração abre, ~410 MB de RAM sem integração configurada. Falta a subida no i7 (H1–H3)
+- [ ] ⚑ 12.4 Leonardo: login da Amazon no Alexa Media Player e teste "falar" no i7; medir a RAM do Home Assistant
+- [ ] ⚑ 12.5 Leonardo: conta AWS com alarme de cobrança em US$ 1; conta de desenvolvedor Alexa
+- [ ] 12.6 Skill "meu assistente" (modelo de interação pt-BR) e Lambda que confere o id da skill e grava na fila
+  (comandos da Ficha 22, regra 2; bloquear e liberar site com diálogo de confirmação na skill)
+- [ ] 12.7 Worker `alexa` no i7: lê a fila, valida, grava ou consulta com autor `alexa`, responde pelo Home
+  Assistant direto (fura o silêncio e fala valores, Fichas 21 e 22). Decidir antes como o
+  worker chama o banco (funções do `banco.py` direto, como o worker do Pluggy, ou o MCP)
+- [ ] 12.8 Perfil de voz do Leonardo na skill (Ficha 22, Decisões em aberto 1)
+
+## Fase 13 — Controle do i7 (Leonardo, 2026-12-05)
+Ficha 23. Ferramentas de monitorar e controlar o i7, sem comando livre. Passo a passo: `docs/CONTROLE.md`.
+- [x] 13.1 Container `controle` (socket do Docker, ações fixas, token) e ferramentas `consultar_servidor`,
+  `consultar_logs_servico`, `controlar_servico` e `controlar_i7`, com testes
+- [ ] ⚑ 13.2 Leonardo: deploy no i7 (`CONTROLE_TOKEN`, perfil `controle`) e teste pelo app
+- [ ] ⚑ 13.3 Leonardo: BIOS "After Power Loss = Power On" e o teste da tomada pela Alexa (`docs/CONTROLE.md`)
+- [ ] 13.4 Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
+
 ## Melhorias anotadas (Leonardo, 2026-10-18)
 Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 de `decisoes-do-vault`): campo
 `registro`, máquina `claude-app`, tipo `estado`, perfil e `90-meta/lint-do-vault.py`.
@@ -320,6 +362,10 @@ Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 d
 - (Leonardo, 2026-11-22, "vemos depois") Acesso externo único e seguro a todos os serviços do i7 (câmera, fotos,
   Paperless etc.): um container só para isso, com Funnel e AdGuard. Pede ficha própria: hoje as Fichas 17 e 18 proíbem
   Funnel nas fotos e na câmera.
+- (Leonardo, 2026-12-04) Categorizar os IPs de toda a casa: faixas por tipo de aparelho (servidores, câmeras, celulares,
+  tomadas e IoT, visitas) e IP fixo configurado no aparelho, na faixa fora do DHCP do roteador. Motivo: o repetidor de
+  sinal esconde o MAC dos aparelhos atrás dele, então a reserva DHCP não vale para eles. Pede ficha própria e o mapa
+  na nota `rede-de-casa` do vault. Primeiro caso: a câmera, com IP fixo na própria câmera.
 - Ligação pela operadora (alerta por voz: liga, fala a mensagem, desliga) — avaliar VoIP/SIP + Asterisk. Ideia inicial, ver depois.
 - Conversa por voz em tempo real por telefone — exigiria API paga; só se valer o custo.
 

@@ -16,6 +16,7 @@
 #   tailscale   + nó Tailscale "${TS_NOME}" com Funnel para o servidor (só na produção)
 #   pluggy      + worker dos gastos do banco (Ficha 10; só a instância do Leonardo)
 #   saude       + pasta de entrada do app Saúde do iPhone (Ficha 14; só a instância do Leonardo)
+#   controle    + controle do i7: estado, logs e ações fixas nos containers e no host (Ficha 23; só a do Leonardo)
 #
 # Imagens com versão e digest fixos (multi-arch: amd64 e arm64). Para atualizar: troque a tag
 # e o digest juntos (docker buildx imagetools inspect <imagem>:<tag>) e leia o changelog.
@@ -90,6 +91,14 @@ services:
       ADGUARD_URL: ${ADGUARD_URL:-}
       ADGUARD_USUARIO: ${ADGUARD_USUARIO:-}
       ADGUARD_SENHA: ${ADGUARD_SENHA:-}
+      # Home Assistant da casa, para a Alexa (Ficha 21): só na instância do Leonardo.
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      HA_ALEXA_AVISO: ${HA_ALEXA_AVISO:-}
+      HA_ALEXA_PLAYER: ${HA_ALEXA_PLAYER:-}
+      # Controle do i7 (Ficha 23): só na instância do Leonardo, com o perfil `controle`.
+      CONTROLE_URL: ${CONTROLE_URL:-}
+      CONTROLE_TOKEN: ${CONTROLE_TOKEN:-}
       TZ: America/Sao_Paulo
     volumes:
       - ${ASSISTENTE_HOME}/vault:/vault
@@ -160,6 +169,34 @@ services:
       - ${ASSISTENTE_HOME}/data/saude/importados:/importados
     depends_on:
       migracao: { condition: service_completed_successfully }
+
+  # Controle do i7 (Ficha 23): o único container com o socket do Docker (equivale a root no host). Só sabe as ações
+  # fixas de assistente/controle.py e só atende quem tem o CONTROLE_TOKEN (o servidor). Sem porta publicada: só a
+  # rede interna deste projeto o alcança. Passo a passo: docs/CONTROLE.md.
+  controle:
+    build: ./servidor
+    profiles: ["controle"]
+    restart: unless-stopped
+    command: ["python", "-m", "assistente.controle"]
+    # root: o socket do Docker é root:docker no host.
+    user: "0"
+    environment:
+      # Vazio: o controle não sobe (sai com "falta CONTROLE_TOKEN"). Sem `:?` para não travar a instância sem o perfil.
+      CONTROLE_TOKEN: ${CONTROLE_TOKEN:-}
+      CONTROLE_PROJETO_NATHALIA: ${CONTROLE_PROJETO_NATHALIA:-}
+      # O mesmo `name:` do topo: a regra 5 (só reiniciar) vale para os serviços deste projeto.
+      CONTROLE_PROJETO: ${COMPOSE_PROJECT_NAME:-assistente}
+      CONTROLE_DISCOS: ${CONTROLE_DISCOS:-/,/srv}
+      TZ: America/Sao_Paulo
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Só leitura: tamanho dos discos e o wtmpdb (histórico de boots e quedas).
+      - /:/host:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
 
   # Nó Tailscale com nome fixo (${TS_NOME}). Divide a rede do servidor: o Funnel entrega em
   # 127.0.0.1:8000, que o limite de requisições já trata como proxy confiável.

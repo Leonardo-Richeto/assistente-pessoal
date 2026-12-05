@@ -17,6 +17,8 @@
 #   tailscale.tar   <home>/data/tailscale (identidade do nó; o importar só usa se pedirem)
 #   env             o .env
 #   segredos.env    SEGREDOS_ARQUIVO, se preenchido (Ficha 20; o importar não restaura: copie à mão)
+#   casa.tar        CASA_CONFIG, se preenchido: configuração do Home Assistant, com o login da Amazon (Ficha 21), sem
+#                   histórico, logs e backups dele; o importar não restaura: extraia à mão em ${CASA_HOME}/config
 #   manifesto.json  commit, versão do schema, data, máquina, arquivos e contagens
 #   SHA256SUMS      hash de cada arquivo acima
 # Nunca copia data/postgres. Sem a chave privada, nada do pacote é legível.
@@ -121,6 +123,19 @@ cp "$ENV_FILE" "$TMP/env" || falha "não consegui copiar o .env."
 SEGREDOS="$(valor_env SEGREDOS_ARQUIVO)"
 if [ -n "$SEGREDOS" ]; then  # Ficha 20: cópia oficial dos segredos de máquina (só na instância do Leonardo)
   cp "$SEGREDOS" "$TMP/segredos.env" || falha "não consegui copiar $SEGREDOS (SEGREDOS_ARQUIVO)."
+fi
+CASA="$(valor_env CASA_CONFIG)"
+if [ -n "$CASA" ]; then  # Ficha 21, regra 7: o cookie da Amazon fica só aqui e no backup cifrado
+  log "casa (Home Assistant)"
+  [ -d "$CASA" ] || falha "CASA_CONFIG ($CASA) não é uma pasta."
+  # .storage é do root (o Home Assistant roda como root): lê como root num container, como o tar_data_criar.
+  rc=0
+  docker run --rm --user 0 --entrypoint tar -v "$(caminho_docker "$CASA"):/c:ro" "$(imagem_postgres)" \
+    -C /c --numeric-owner --warning=no-file-changed --warning=no-file-removed --ignore-failed-read \
+    --exclude=./backups --exclude=./tts --exclude=./deps --exclude='./home-assistant_v2.db*' \
+    --exclude='./home-assistant.log*' -cf - . >"$TMP/casa.tar" || rc=$?
+  [ "$rc" -le 1 ] || falha "tar da casa falhou."
+  [ "$rc" -eq 0 ] || aviso "a configuração da casa mudou durante a cópia (normal com o Home Assistant ligado)."
 fi
 
 # --- 4. Manifesto e hashes -------------------------------------------------------------------

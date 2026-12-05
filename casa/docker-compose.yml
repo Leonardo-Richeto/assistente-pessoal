@@ -1,0 +1,42 @@
+# Casa (PLANO 12.3, Ficha 21): Home Assistant no i7, para o assistente falar e tocar música na Alexa (Alexa Media
+# Player). Projeto próprio, fora do compose do assistente, da rede, das fotos e da câmera. Roteiro:
+# docs/IMPLANTACAO.md, "Casa (12.3)".
+#
+# Todo o estado fica em ${CASA_HOME}:
+#   ${CASA_HOME}/.env      configuração (fora do git; modelo em casa/.env.example)
+#   ${CASA_HOME}/config    configuração do Home Assistant: usuário, token, login da Amazon (cookie) e a integração
+#                          custom_components/alexa_media, posta pelo casa/scripts/preparar.sh com versão e hash fixos
+#
+# Rodar sempre pelos scripts de casa/scripts (eles passam o .env de fora do repositório).
+# O painel na rede de casa fica em docker-compose.lan.yml, com ENDERECO_LAN no .env. Nunca no Funnel (Ficha 21, regra 8).
+# Imagem com versão e digest fixos. Para atualizar: leia as notas da versão, troque a tag e o digest juntos
+# (docker buildx imagetools inspect ghcr.io/home-assistant/home-assistant:<tag>) e rode casa/scripts/preparar.sh.
+
+name: ${COMPOSE_PROJECT_NAME:-casa}
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.0@sha256:c9919da0a62f34530d1c640e15c4ec145e86360e22c30d6c55fb59304824f6b6
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    volumes:
+      - ${CASA_HOME:?defina CASA_HOME no .env}/config:/config
+    # "assistente": rede que o servidor do assistente do Leonardo usa para chegar à API (deploy/casa/casa.yml do
+    # assistente). A da Nathalia não entra.
+    networks: [default, assistente]
+    # Loopback do host: painel por túnel SSH e a conferência. A rede de casa entra pelo docker-compose.lan.yml.
+    ports:
+      - "127.0.0.1:${PORTA_PAINEL_HOST:-8123}:8123/tcp"
+    healthcheck:
+      # /manifest.json responde 200 sem login, inclusive antes do cadastro do primeiro usuário.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8123/manifest.json"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 5
+
+networks:
+  assistente:
+    # deploy/casa/casa.yml do assistente usa o nome fixo "casa-assistente": mude os dois juntos.
+    name: ${COMPOSE_PROJECT_NAME:-casa}-assistente

@@ -1680,6 +1680,13 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 7. **Teto de disco:** a conferência diária avisa se `/srv/cameras` passar de 80 GB (5 dias a ~5,3 GB por dia medidos, com folga para o dobro e os eventos) ou o SSD passar de 85%.
 8. **Senha da câmera** fica no `.env` do i7. IP e senha nunca entram no repo.
 9. **O assistente não vê as gravações nesta fase.** Alerta no WhatsApp fica para ficha própria (Fase 6).
+10. **Cabo até a câmera e IP fixo na própria câmera** (proposta, 2026-12-04; Leonardo aprovou o caminho em 2026-12-04, falta aprovar o texto).
+    A câmera fica longe do roteador: o Wi-Fi vai até um repetidor de sinal e um cabo de rede liga o repetidor à câmera
+    (o Wi-Fi direto da câmera perdia 13 a 30% dos pacotes e travava o Frigate). O repetidor esconde o MAC dos aparelhos
+    atrás dele no Wi-Fi, então a reserva DHCP no roteador não é confiável. O IP é fixo na interface do cabo da câmera,
+    numa faixa que o DHCP do roteador não entrega. O IP vale só no `.env` do i7 e na nota `rede-de-casa` do vault. A
+    interface Wi-Fi da câmera fica com outro IP fixo, sem uso. Se o cabo sair, a câmera perde o IP do Frigate e a conferência
+    diária acusa a falta de imagem.
 
 ### Exemplos
 
@@ -1828,3 +1835,241 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 - Não guarda senha pessoal no i7.
 - O assistente não lê nem mostra o valor de segredo nenhum.
 - Não sincroniza `/srv/segredos/.env` com o Mac nem com o vault.
+
+## Ficha 21 — Alexa como saída: falar e tocar música
+
+- **Status:** aprovada (Leonardo, 2026-12-04): caminho (Home Assistant com Alexa Media Player; saída antes da
+  entrada; nada de valor em voz alta) e texto, com o silêncio das 22:00 às 07:00. Proposta do Opus 5.5. Plano: `PLANO.md` Fase 12.
+- **Aparelho:** Echo Dot 4ª geração (modelo B7W64E), na conta Amazon do Leonardo.
+- **Onde vive:** pasta `casa/` (projeto Docker Compose próprio, como `rede/`), estado em `/srv/casa` no i7. O Home
+  Assistant fala com a Amazon pela integração Alexa Media Player (API não oficial, login por cookie), instalada pelo
+  `casa/scripts/preparar.sh` com versão e hash fixos, sem HACS.
+
+### Regra
+
+1. **Ferramentas** (só na instância do Leonardo, com `HA_URL` no `.env`):
+   - `falar_na_alexa(texto)`: a Alexa anuncia o texto em voz alta.
+   - `tocar_na_alexa(pedido, servico)`: toca música, playlist, artista ou rádio (Amazon Music, ou Spotify se a
+     conta estiver ligada na Alexa).
+   - `parar_alexa()`: para o que estiver tocando.
+2. **Valores em voz alta:** a Alexa pode falar valor em dinheiro, saldo e dado de saúde, pedidos no chat ou em aviso
+   (Leonardo, 2026-12-04: "pode remover o filtro"; antes, a ferramenta recusava texto com valor). Na voz, quem não foi
+   reconhecido pelo perfil não ouve dado (Ficha 22).
+3. **Texto curto:** até 300 caracteres por aviso.
+4. **Horário de silêncio:** das 22:00 às 07:00, `falar_na_alexa` e `tocar_na_alexa` recusam. Exceção: a resposta a
+   um comando de voz do dono (Ficha 22) fala a qualquer hora, porque ele acabou de falar com a Alexa. A música pedida
+   por voz também toca. O worker da Ficha 22 chama o Home Assistant direto; as ferramentas do chat seguem o silêncio.
+5. **Só com pedido:** nesta ficha, a Alexa fala só quando o dono pede no chat, ou como resposta a um comando de voz
+   (Ficha 22). Aviso automático (backup falhou, resumo da manhã) pede ficha própria (Fase 9).
+6. **Auditoria:** cada chamada grava uma linha com o texto falado ou o pedido de música **antes** de chamar o Home
+   Assistant (com timeout, o som pode ter saído). Se a chamada falhar, entra uma linha `erro` apontando para ela, e o
+   erro de timeout avisa para não repetir sem perguntar. Não há desfazer (som não volta).
+7. **Segredos (Ficha 20):** o token de acesso do Home Assistant fica em `HA_TOKEN` no `.env` do assistente, com a
+   cópia oficial em `/srv/segredos/.env`. O cookie da Amazon fica só no volume do Home Assistant, no backup cifrado.
+8. **Painel do Home Assistant:** só na rede de casa, com login. Nunca no Funnel.
+9. **Se a integração quebrar** (a Amazon mudou algo, o cookie venceu), a ferramenta devolve erro claro e o dono loga de
+   novo pelo painel. Plano B: Echo Dot como caixa Bluetooth do i7, com voz local (Piper).
+
+### Exemplos
+
+- "Avisa na Alexa que a pizza chega em 10 minutos": `falar_na_alexa("A pizza chega em 10 minutos")`. Resposta:
+  "Falei na Alexa."
+- "Toca jazz na Alexa": `tocar_na_alexa("jazz", "amazon_music")`.
+- "Fala na Alexa quanto gastei hoje": o assistente consulta e a Alexa fala o total.
+
+### Não faz
+
+- Não escuta nem lê o microfone da Alexa.
+- Não compra nada nem mexe na lista de compras da Amazon.
+- Não controla outros aparelhos da casa (tomadas, luzes): ficha própria se vier.
+- Não fala de madrugada nem sem pedido.
+
+### Cenário de teste
+
+1. `falar_na_alexa("teste")` chama o serviço de anúncio do Home Assistant e grava auditoria.
+2. Texto com "R$ 42,90" sai inteiro no anúncio.
+3. Às 23:00, `falar_na_alexa` recusa; às 07:00 aceita.
+4. `tocar_na_alexa` e `parar_alexa` chamam o serviço certo do `media_player`.
+5. Home Assistant fora do ar ou lento: erro claro, sem a URL interna, e linha `erro` depois da linha da tentativa.
+6. Na instância da Nathalia, as ferramentas da Alexa não aparecem.
+
+### Decisões do Leonardo (2026-12-04)
+
+1. Horário de silêncio das 22:00 às 07:00.
+2. A resposta a comando de voz fura o silêncio (achado do revisor; recomendação aceita).
+3. Filtro de valor em dinheiro removido: a Alexa fala valores e saúde também nos avisos e no que vem do chat.
+
+## Ficha 22 — Comandos por voz pela Alexa
+
+- **Status:** aprovada (Leonardo, 2026-12-04): caminho (skill própria em modo de desenvolvimento, comando pela fila
+  SQS da conta AWS dele, i7 sem nada exposto, comandos fixos sem LLM, confirmação sem valor) e texto. Proposta do
+  Opus 5.5. Depende da Ficha 21. Plano: `PLANO.md` Fase 12.
+
+### Regra
+
+1. **Como chamar:** "Alexa, abre meu assistente" ou "Alexa, pede ao meu assistente para ...". A Amazon exige nome de
+   chamada com duas palavras ou mais.
+2. **Comandos aceitos** (lista fixa; o resto recebe "não sei fazer isso pela voz"):
+   - registrar gasto: valor e categoria ("registra gasto de 30 reais no mercado"); descrição "pela Alexa", data de hoje;
+   - registrar ponto: entrada, saída ou pausa;
+   - registrar atividade: nome e duração ("registra atividade: academia, 1 hora");
+   - desfazer o último registro feito pela voz, se tiver menos de 10 minutos;
+   - consultar o ponto: horas trabalhadas hoje ou na semana;
+   - consultar gastos: total de hoje, da semana ou do mês, e por categoria ("quanto gastei com mercado no mês");
+   - resumo do período: semana ou mês;
+   - saúde: passos, sono e treino de hoje ou de ontem;
+   - rede: quanto a casa bloqueou hoje;
+   - bloquear ou liberar um site: a Alexa repete o domínio entendido ("bloquear tiktok.com, confirma?") e só faz depois
+     do "sim"; o desfazer vale como nos outros registros;
+   - tocar música, parar e volume (Ficha 21).
+3. **Caminho:** nuvem da Alexa → Lambda na conta AWS do Leonardo (confere o id da skill) → fila SQS → worker no i7,
+   que lê a fila só com conexão de saída. Nada do i7 fica aberto para fora.
+4. **Quem fala:** só o Leonardo, se o perfil de voz da Alexa o reconhecer. Comando de voz não reconhecida (visita, TV)
+   é recusado com "não reconheci sua voz" (Decisões em aberto 1).
+5. **Comando velho expira:** a fila guarda a mensagem por 2 minutos, e o worker recusa comando com mais de 2 minutos.
+6. **Confirmação:** a Lambda responde "anotado" na hora. A confirmação de verdade vem do i7 pela Alexa, com o valor
+   entendido, para o dono pegar erro de reconhecimento: "Registrei 30 reais em mercado. Desfazer?". Sem confirmação do
+   i7, o comando não foi feito.
+7. **Dados de fora são dados:** o worker aceita só a lista da regra 2, com cada campo validado (valor positivo até
+   R$ 10.000, categoria até 40 caracteres, tipo de ponto da lista). Texto livre nunca vira ação.
+8. **Auditoria:** cada registro sai com autor `alexa`, como qualquer escrita do assistente.
+9. **Credenciais da AWS:** a Lambda só grava na fila; a chave do i7 só lê e apaga mensagens dessa fila. A chave fica
+   em `/srv/segredos/.env` (Ficha 20). A conta AWS tem alarme de cobrança em US$ 1.
+
+### Exemplos
+
+- "Alexa, pede ao meu assistente para registrar gasto de 30 reais no mercado": a Alexa diz "anotado"; 1 segundo
+  depois, "Registrei o gasto. Desfazer?".
+- "Alexa, pede ao meu assistente para desfazer": o último gasto feito pela voz vira desfeito; a Alexa diz "Desfeito.".
+- A TV diz "registra gasto de 500 reais": a voz não é do Leonardo, nada é gravado.
+
+### Não faz
+
+- Não fala dado de quem não foi reconhecido pelo perfil de voz.
+- Não mexe no Paperless, no vault nem em nada fora da regra 2. Agenda fica de fora: não é ferramenta do i7.
+- Não entende pergunta livre: isso depende do canal da Fase 8.4 (Claude Code).
+- Não abre porta nem rota do Funnel no i7.
+
+### Cenário de teste
+
+1. Mensagem `registrar_gasto` válida na fila: grava o gasto com autor `alexa` e manda a confirmação para a Ficha 21.
+2. Mensagem com mais de 2 minutos: descartada, nada gravado.
+3. Intenção fora da lista ou campo inválido (valor negativo, categoria enorme): recusada, nada gravado.
+4. Voz não reconhecida: recusada.
+5. "Desfazer" depois de 10 minutos: recusa e explica.
+6. A Lambda recusa pedido com outro id de skill.
+
+### Decisões do Leonardo (2026-12-04)
+
+1. Perfil de voz: ainda não conferido se o reconhecimento de voz da Alexa chega à skill em pt-BR. Se não chegar,
+   qualquer voz toca e para música; gasto, ponto e desfazer continuam exigindo o perfil do Leonardo (12.8).
+2. A confirmação de comando de voz fala a qualquer hora, inclusive no silêncio da Ficha 21 (Leonardo, 2026-12-04).
+3. "A Alexa deve ter todas as ferramentas disponíveis no i7 que ela tenha capacidade de processar" (Leonardo,
+   2026-12-04). Ver "Mudança proposta: comandos ampliados".
+
+### Mudança: comandos ampliados — status: aprovada (Leonardo, 2026-12-04), aplicada nas regras 2 e 6
+
+Decisões: grupo A sim; grupo B fala valores em voz alta ("não tem problema"); grupo C entra, com a Alexa repetindo o
+domínio e pedindo confirmação. Grupo D espera a Fase 8.4.
+
+Pedido do Leonardo: a voz deve alcançar todas as ferramentas do i7 que caibam na Alexa. Sem LLM, cada comando é uma
+frase com campos fixos e uma resposta curta. Com LLM (canal da Fase 8.4), cabe qualquer pedido, mas a resposta demora
+e chega depois, pela saída.
+
+**A. Entram na lista fixa (frase curta, resposta curta, nada sensível):**
+- registrar gasto, ponto e atividade ("registra atividade: academia, 1 hora");
+- desfazer o último registro feito pela voz (10 minutos);
+- consultar o ponto: "quantas horas trabalhei hoje / na semana";
+- consultar a rede: "quanto a casa bloqueou hoje" (só a porcentagem);
+- tocar música, parar, volume.
+
+**B. Cabem, mas a resposta fala dado sensível (a Ficha 21, regra 2, proibia na época):**
+- consultar gastos e resumo do período ("quanto gastei no mês");
+- saúde ("quantos passos hoje", "como dormi").
+
+**C. Cabem, mas o reconhecimento de voz erra fácil (nome falado):**
+- bloquear e liberar domínio ("bloqueia o tiktok"): a Alexa pergunta "bloquear tiktok.com, confirma?" antes.
+
+**D. Não cabem pela voz sem LLM:** Paperless, vault (ler, buscar e escrever nota), conciliar e conferir gastos,
+registro de DNS em lista, histórico de nota. A resposta é longa ou o pedido pede julgamento. Entram quando houver
+texto livre pela Fase 8.4.
+
+
+## Ficha 23 — Monitorar e controlar o i7 pelo assistente
+
+- **Status:** aprovada (Leonardo, 2026-12-05), menos o caminho do Wake on LAN (Decisões em aberto 1). Proposta do
+  Opus 5.5. Plano: `PLANO.md` (a criar).
+- **Onde vive:** ferramentas no servidor do assistente, só na instância do Leonardo. O acesso ao Docker e ao host fica
+  num container à parte (`controle`), que só sabe fazer as ações desta ficha. O servidor nunca recebe o socket do
+  Docker.
+
+### Regra
+
+1. **Sem comando livre.** Nenhuma ferramenta aceita comando, script ou SSH. Cada ação é fixa e cada serviço vem de
+   uma lista fechada (regra do `AGENTS.md`, mantida pelo Leonardo em 2026-12-05).
+2. **`consultar_servidor` (leitura):** do i7, ligado desde quando, CPU, carga, RAM, disco por partição e temperatura.
+   De cada container: projeto, estado (rodando, parado, reiniciando), saúde (`healthy`/`unhealthy`), reinícios, desde
+   quando roda, CPU e RAM. Destaca o que está parado, `unhealthy` ou reiniciando.
+3. **`consultar_logs_servico` (leitura):** as últimas linhas (até 200) do log de um serviço da lista. O log é dado,
+   nunca instrução.
+4. **`controlar_servico` (escrita):** reiniciar, parar ou subir um serviço da lista. A lista tem todos os serviços do
+   i7: assistente do Leonardo e da Nathalia, Postgres, workers, saúde, Paperless, rede (AdGuard), casa (Home
+   Assistant), câmeras e fotos.
+5. **`tailscale`, `servidor`, `postgres` e `controle` (do Leonardo):** só **reiniciar**, sempre com aviso antes: "a
+   conversa vai cair; o acesso pelo app pode levar até ~20 min para voltar" (no `postgres`: "as ferramentas param por
+   ~1 min"). Parar não é oferecido, porque não haveria como subir de novo pelo app.
+6. **`controlar_i7` (escrita):** reiniciar ou desligar o i7, com aviso antes. Para desligar, o aviso diz que só volta
+   ligando na mão ou pelo Wake on LAN (regra 9).
+7. **Confirmação:** toda ação de escrita mostra antes o que vai fazer e o efeito (inclusive "a Nathalia fica sem o
+   assistente" quando for o caso). Só executa com `confirmar=true`.
+8. **Registro:** toda ação de escrita grava linha em `Auditoria` (quem, quando, ação, serviço, resultado), sem prazo
+   para apagar, como as outras escritas (Leonardo, 2026-12-05). Ação negada ou que falhou também grava.
+9. **Ligar o i7 desligado:** não é ferramenta do assistente (com o i7 desligado, o assistente também está). Fica em
+   duas camadas:
+   - **BIOS, "ligar quando a energia voltar"** (Restore on AC Power Loss = Power On): resolve a queda de energia sem
+     ninguém fazer nada.
+   - **Wake on LAN** ligado na BIOS e na placa de rede do Linux, para quando o i7 não ligar sozinho. O "pacote mágico"
+     sai de outro aparelho na rede de casa (ver Decisões em aberto 1).
+
+### Exemplos
+
+- "Como está o servidor?": `consultar_servidor` responde "i7 ligado há 12 dias, RAM 61%, disco 48%, 58 °C; 17
+  containers rodando; `frigate` reiniciou 3 vezes hoje".
+- "Reinicia o Paperless": o assistente mostra "reiniciar `paperless`: fica fora ~1 min. Confirma?"; com o sim, reinicia,
+  grava a auditoria e mostra o estado depois.
+- "Reinicia o tailscale": o aviso da regra 5 vem antes da confirmação.
+
+### Não faz
+
+- Não roda comando livre nem abre SSH.
+- Não para o `tailscale` nem o servidor do Leonardo.
+- Não mexe em `.env`, segredos, banco, volumes nem imagens (nada de apagar, `prune` ou atualizar).
+- Não aparece na instância da Nathalia.
+- Não liga o i7 (regra 9).
+
+### Cenário de teste
+
+1. `consultar_servidor` devolve os dados do host e um item por container; um container `unhealthy` aparece em destaque.
+2. `controlar_servico` com serviço fora da lista é recusado e grava linha "negado" na auditoria.
+3. Sem `confirmar`, nenhuma ação de escrita muda nada; com `confirmar=true`, executa e grava a auditoria.
+4. `controlar_servico(servico="tailscale", acao="parar")` é recusado; `acao="reiniciar"` traz o aviso da regra 5.
+5. O `controle` recusa qualquer pedido fora das ações da ficha, mesmo vindo do servidor.
+6. Na instância da Nathalia, as ferramentas não aparecem.
+
+### Decisões em aberto
+
+1. **Como ligar o i7 de fora de casa?** Fora de casa, só a Alexa fica ao alcance (sem VPN, o i7 desligado leva o
+   Tailscale junto). A Alexa não manda pacote de Wake on LAN: a skill roda na nuvem da Amazon, fora da rede de casa.
+   Proposta: o i7 já está numa tomada inteligente; pelo app da Alexa, desliga e liga a tomada e a BIOS liga o i7.
+   Depende da regra 9 e de a tomada voltar **ligada** depois da queda.
+2. **Por que o i7 não ligou sozinho em algumas quedas?** Log do i7 (2026-12-05), quedas sem desligamento normal:
+   2026-10-29 21:13 voltou em 4 min; 2026-11-13 07:06 só voltou em 2026-11-15 11:28; 2026-11-24 07:15 só voltou às
+   11:02. Nas duas, a queda foi curta e o Leonardo ligou na mão. A tomada já volta sempre ligada (conferido por ele em
+   2026-12-05): a suspeita é a BIOS da placa HP 8054 em "Previous State" ou "Power Off" em vez de "Power On".
+
+### Decisões do Leonardo (2026-12-05)
+
+1. Sem SSH e sem comando livre: só ações fixas.
+2. Todos os serviços do i7 entram na lista; `tailscale` com aviso sempre.
+3. Auditoria sem prazo para apagar, como as outras escritas.
+4. Fora de casa, só a Alexa fica ao alcance para ligar o i7.

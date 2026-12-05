@@ -8,8 +8,9 @@ ENV PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
 # Node só para o MCP do vault (mcpvault é um pacote npm). git: commit por escrita e histórico do vault (2b.4).
+# util-linux: nsenter, que o controle (Ficha 23) usa para reiniciar e desligar o host.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nodejs npm git \
+ && apt-get install -y --no-install-recommends nodejs npm git util-linux \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv

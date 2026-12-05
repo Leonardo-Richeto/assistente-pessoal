@@ -69,6 +69,14 @@ class Config(BaseSettings):
     adguard_url: str = ""
     adguard_usuario: str = ""
     adguard_senha: str = ""
+    # Home Assistant da casa, para a Alexa (Ficha 21). Só na instância do Leonardo; vazio = sem as ferramentas.
+    ha_url: str = ""
+    ha_token: str = ""
+    ha_alexa_aviso: str = ""  # serviço notify da Alexa Media Player, ex.: alexa_media_echo_dot
+    ha_alexa_player: str = ""  # entidade do aparelho, ex.: media_player.echo_dot
+    # Controle do i7 (Ficha 23). Só na instância do Leonardo; vazio = sem as ferramentas do i7.
+    controle_url: str = ""
+    controle_token: str = ""
 
     fuso: str = "America/Sao_Paulo"
 

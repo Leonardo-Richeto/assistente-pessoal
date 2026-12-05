@@ -2,7 +2,8 @@
 
 **Durante uma sprint, leia antes `SPRINT.md` e `SPRINT_NOTAS.md`** (plano, passo atual, modelo por passo e passagem entre sessões; arquivos temporários). O histórico
 dos passos fica em `SPRINT_HISTORICO.md`: não leia no começo, só o bloco de que precisar. Depois leia, no vault do Leonardo, **`10-projetos/assistente-pessoal/_assistente-pessoal.md` e
-`proxima-etapa-do-assistente-pessoal.md`** (estado, pendências e o prompt da próxima etapa; onde fica o vault: `CONTEXTO.md`).
+`proxima-etapa-do-assistente-pessoal.md`** (estado, pendências e o prompt da próxima etapa). Leia e grave o vault só pelo conector Assistente (`ler_nota`,
+`vault_patch_note`, `escrever_nota`), nunca numa pasta local (D29, 2026-11-26).
 Depois `README.md` (arquitetura e princípios) e a próxima tarefa aberta em `PLANO.md`.
 Uma tarefa por vez; ao terminar, testes passando e `[x]` no plano. O commit é um só, no fim do trabalho
 (Leonardo, 2026-10-24); antes disso, só quando o i7 precisa do código (`git pull` exige commit e push).

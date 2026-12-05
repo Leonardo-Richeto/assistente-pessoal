@@ -1,0 +1,18 @@
+# Liga o servidor do assistente do Leonardo ao Home Assistant da casa (Ficha 21), pela rede que o projeto casa/ cria
+# (casa-assistente). O servidor vê a API em http://homeassistant:8123. Só a instância do Leonardo usa este arquivo.
+#
+# Ligar: no .env da instância, acrescente :deploy/casa/casa.yml ao COMPOSE_FILE e preencha HA_URL, HA_TOKEN,
+# HA_ALEXA_AVISO e HA_ALEXA_PLAYER. O Home Assistant precisa estar de pé antes (a rede é dele).
+# gw_priority: a rota padrão continua na rede do assistente (ver deploy/paperless/rede.yml).
+services:
+  servidor:
+    networks:
+      default:
+        gw_priority: 1
+      casa: {}
+
+networks:
+  casa:
+    external: true
+    # Nome fixo: vale com COMPOSE_PROJECT_NAME=casa no /srv/casa/.env (casa/docker-compose.yml). Mude os dois juntos.
+    name: casa-assistente

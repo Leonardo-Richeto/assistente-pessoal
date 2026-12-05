@@ -130,6 +130,19 @@ qualquer máquina com docker, inclusive o Mac.
     (`docs/IMPLANTACAO.md` P3). Sem isso, o `verificar.sh` do assistente mostra "não respondeu com o token".
   - **Ordem numa máquina nova:** o Paperless primeiro. Com `COMPOSE_FILE` apontando para `deploy/paperless/rede.yml`,
     o assistente não sobe sem a rede `<projeto>-paperless`, que o Paperless cria.
+- **Casa (Home Assistant e Alexa, Ficha 21):** projeto próprio (`casa/`), estado em `/srv/casa`. O pacote do
+  assistente do Leonardo leva a configuração como `casa.tar` (com `CASA_CONFIG` preenchido), e o `importar.sh` não a
+  restaura. Numa máquina nova, **antes** de subir o assistente do Leonardo:
+  ```bash
+  sudo mkdir -p /srv/casa/config && sudo chown "$USER": /srv/casa && chmod 700 /srv/casa
+  cp casa/.env.example /srv/casa/.env && chmod 600 /srv/casa/.env   # ENDERECO_LAN do i7 novo
+  # casa.tar sai do pacote decifrado (age -d ... | tar -xf - casa.tar)
+  docker run --rm -i --user 0 --entrypoint tar -v /srv/casa/config:/c postgres:16 -C /c --numeric-owner -xpf - < casa.tar
+  CASA_HOME=/srv/casa bash casa/scripts/preparar.sh
+  ```
+  Com `COMPOSE_FILE` apontando para `deploy/casa/casa.yml`, o assistente não sobe sem a rede `casa-assistente`, que a
+  casa cria. Se o IP de casa mudar, troque a "URL local" no painel (Configurações › Sistema › Rede). O `segredos.env`
+  também vem no pacote e também se copia à mão (Ficha 20).
 - **Mac de teste (layout antigo):** os dados de lá estão nos volumes nomeados do compose antigo, que o compose
   novo não usa (depois do `git pull`, o Mac sobe com banco vazio; o volume antigo continua lá, intacto). Para
   levar os registros: com a stack antiga de pé, `git show 8d2ec8d:deploy/backup-banco.sh > /tmp/backup-banco.sh`,

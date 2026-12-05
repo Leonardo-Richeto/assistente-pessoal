@@ -14,10 +14,12 @@ from urllib.parse import urlparse
 from fastmcp import FastMCP
 from fastmcp.server import create_proxy
 
+from .alexa import ESCRITAS_ALEXA, ClienteHomeAssistant, criar_servidor_alexa
 from .auth import GitHubRestrito, GoogleRestrito
 from .banco import ESCRITAS_BANCO, LEITURAS_BANCO, criar_servidor_banco
 from .config import Config, config
 from .db import Bancos
+from .i7 import ESCRITAS_I7, LEITURAS_I7, ClienteControle, criar_servidor_i7
 from .rede import ESCRITAS_REDE, LEITURAS_REDE, ClienteAdGuard, criar_servidor_rede
 from .registro import RegistroChamadas
 from .segredos_mcp import BarreiraSegredo
@@ -189,12 +191,25 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     else:
         log.info("AdGuard não configurado; pulando.")
 
+    if cfg.ha_url and cfg.ha_token and cfg.ha_alexa_aviso and cfg.ha_alexa_player:
+        # Ficha 21: só a instância do Leonardo tem HA_URL. Sem namespace: falar_na_alexa etc.
+        app.mount(criar_servidor_alexa(ClienteHomeAssistant(cfg.ha_url, cfg.ha_token, cfg.ha_alexa_aviso,
+                                                            cfg.ha_alexa_player), bancos, cfg.tz))
+    else:
+        log.info("Home Assistant (Alexa) não configurado; pulando.")
+
+    if cfg.controle_url and cfg.controle_token:
+        # Ficha 23: só a instância do Leonardo tem CONTROLE_URL. Sem namespace: consultar_servidor etc.
+        app.mount(criar_servidor_i7(ClienteControle(cfg.controle_url, cfg.controle_token), bancos))
+    else:
+        log.info("Controle do i7 não configurado; pulando.")
+
     app.disable(names=BLOQUEADAS)
     # Vê toda chamada, inclusive das peças e das negadas. Falha fechado: fora das leituras
     # conhecidas e das escritas do banco (que já se auditam), grava `escrever` antes da chamada.
     # Também grava cada chamada (inclusive leitura) em `chamadas`, com a origem (Passo 8b3).
-    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE,
-                                      auditadas=ESCRITAS_BANCO | ESCRITAS_REDE, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
+    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7,
+                                      auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
     #   RegistroChamadas → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e
@@ -202,7 +217,7 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # Barreira de segredo (Ficha 5, regra 5): falha fechado, vigia tudo que não está nas leituras conhecidas (escritas
     # do banco, as nossas do vault, as do mcpvault e qualquer nome novo). Paperless (`paperless_*`) fica de fora (a
     # regra fala de vault e banco; documento tem número de conta e upload é binário).
-    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE))
+    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7))
     # vault_write_note sem mode append/prepend é recusada antes da peça.
     app.add_middleware(TravaEscritaVault())
     # Mais por dentro ainda: antes de uma escrita do mcpvault, foto da nota se o dono a mudou sem commit (sem a
