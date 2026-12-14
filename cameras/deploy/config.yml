@@ -38,6 +38,10 @@ model:
 
 # Duas sessões RTSP na câmera (principal e secundário); o Frigate lê pelo restream local. Sem porta 8554 publicada.
 go2rtc:
+  # O aviso de queda do módulo streams traz a URL RTSP com a senha da câmera (visto em 2026-12-14). Só erros desse
+  # módulo vão ao log; a queda continua no log do watchdog do Frigate ("No frames received", "Restarting ffmpeg").
+  log:
+    streams: error
   streams:
     frente:
       - rtsp://admin:{FRIGATE_CAMERA_SENHA}@{FRIGATE_CAMERA_IP}:554/cam/realmonitor?channel=1&subtype=0

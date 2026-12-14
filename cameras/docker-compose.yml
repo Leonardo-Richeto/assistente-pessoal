@@ -19,6 +19,12 @@ services:
   frigate:
     image: ghcr.io/blakeblackshear/frigate:0.18.2@sha256:fd60f99ffd4eb6c42360ed4e14953e270586f239309ab3983e55b2e97ffac09a
     restart: unless-stopped
+    # Sem limite, o log do Docker cresce para sempre (o daemon do i7 não tem rotação). 3 arquivos de 10 MB bastam.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Uma câmera detectando no stream secundário: 256 MB sobram (docs do Frigate, "Calculating required shm-size").
     shm_size: 256mb
     environment:
