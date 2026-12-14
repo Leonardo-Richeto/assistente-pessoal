@@ -1681,7 +1681,7 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 
 ## Ficha 18 — Gravação da câmera no i7 (Frigate)
 
-- **Status:** aprovada (Leonardo, 2026-11-22: 5 dias de contínuo e 30 de pessoa; aumentar se a medida real deixar). Proposta do Opus 5.5. Origem: pedido do Leonardo de 2026-11-22: a câmera Intelbras (app Mibo)
+- **Status:** aprovada (Leonardo, 2026-11-22: 5 dias de contínuo e 30 de pessoa; aumentar se a medida real deixar). Contínuo subiu para 6 dias (Leonardo, 2026-12-14). Proposta do Opus 5.5. Origem: pedido do Leonardo de 2026-11-22: a câmera Intelbras (app Mibo)
   não tem cartão nem plano de nuvem; gravar no i7 por algum tempo. Plano: `PLANO.md` Fase 11.
 - **Onde vive:** pasta `cameras/` (projeto Docker Compose próprio, como `fotos/`), gravações em `/srv/cameras` no SSD.
 - **Câmera:** Intelbras iM5 SC, na frente de casa, apontada para o portão e a rua (Leonardo, 2026-11-22).
@@ -1692,12 +1692,12 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 1. **Ferramenta:** Frigate, com o go2rtc embutido. O i7 abre duas sessões com a câmera (stream principal e
    secundário) e repassa às telas do painel.
 2. **O app Mibo continua funcionando.** O i7 só lê o vídeo; não muda nada na câmera.
-3. **Gravação contínua por 5 dias** e **trechos com pessoa por 30 dias**, no SSD (~110 GB, estimativa). Depois disso, o Frigate apaga sozinho.
+3. **Gravação contínua por 6 dias** (5 até 2026-12-14) e **trechos com pessoa por 30 dias**, no SSD (~95 GB, a ~15,5 GB por dia medidos em 2026-12-10 a 12). Depois disso, o Frigate apaga sozinho.
    O vídeo e o áudio são copiados como vêm da câmera, sem converter. O áudio é gravado (Leonardo, 2026-11-22).
 4. **Detecção só de pessoa**, no stream secundário (baixa resolução), na CPU ou na GPU integrada do i7.
 5. **Acesso:** painel com login na rede de casa; pelo Tailscale num passo próprio (11.4). Nada na internet, sem Funnel.
 6. **Sem backup.** A gravação é temporária; perder o SSD perde só os últimos dias.
-7. **Teto de disco:** a conferência diária avisa se `/srv/cameras` passar de 80 GB (5 dias a ~5,3 GB por dia medidos, com folga para o dobro e os eventos) ou o SSD passar de 85%.
+7. **Teto de disco:** a conferência diária avisa se `/srv/cameras` passar de 110 GB (6 dias a ~15,5 GB por dia medidos em 2026-12-14, mais os trechos com pessoa e as fotos dos eventos) ou o SSD passar de 85%.
 8. **Senha da câmera** fica no `.env` do i7. IP e senha nunca entram no repo.
 9. **O assistente não vê as gravações nesta fase.** Alerta no WhatsApp fica para ficha própria (Fase 6).
 10. **Cabo até a câmera e IP fixo na própria câmera** (proposta, 2026-12-04; Leonardo aprovou o caminho em 2026-12-04, falta aprovar o texto).
@@ -1710,7 +1710,7 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 
 ### Exemplos
 
-- Alguém passa na frente da câmera na terça às 14:00. No domingo, o trecho contínuo já foi apagado; o trecho marcado
+- Alguém passa na frente da câmera na terça às 14:00. Na terça seguinte, o trecho contínuo já foi apagado; o trecho marcado
   como pessoa continua por 30 dias.
 - O Leonardo abre o painel pelo celular no Wi-Fi de casa e vê a câmera ao vivo e a linha do tempo.
 

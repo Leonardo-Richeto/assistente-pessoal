@@ -850,7 +850,7 @@ não roda durante o envio; depois, uma janela longa processa tudo. O `.zip` é b
 
 ### Câmera (11) — Frigate no i7
 
-Ficha 18: Frigate grava a câmera da frente no SSD (`/srv/cameras`), 5 dias contínuos e 30 dias dos trechos com
+Ficha 18: Frigate grava a câmera da frente no SSD (`/srv/cameras`), 6 dias contínuos e 30 dias dos trechos com
 pessoa, vídeo e áudio sem converter. Projeto Docker Compose próprio (`cameras/`). Painel só na porta 8971, com login
 e HTTPS de certificado próprio, no loopback e no IP de casa do i7. **Antes:** IP da câmera reservado no DHCP do
 roteador (o MAC da interface em uso) e ~1,5 GB livres para a imagem.

@@ -74,11 +74,11 @@ cameras:
     review:
       alerts:
         labels: [person]
-    # Ficha 18, regra 3: 5 dias de gravação contínua; trechos com pessoa por 30 dias.
+    # Ficha 18, regra 3: 6 dias de gravação contínua (5 até 2026-12-14); trechos com pessoa por 30 dias.
     record:
       enabled: true
       continuous:
-        days: 5
+        days: 6
       alerts:
         retain:
           days: 30
