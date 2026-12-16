@@ -36,7 +36,7 @@ PY
 
 if [ "${2:-}" = "--estado" ]; then estado; exit 0; fi
 repo="${2:?pasta do repo}"; pedido="${3:?arquivo do pedido}"
-[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || { [ -f "$HOME/.claude-token" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude-token")"; }
+[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || { [ -f "$HOME/.claude-token" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$HOME/.claude-token")"; }
 [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || { echo "falta ~/.claude-token"; exit 1; }
 cd "$repo"
 if [ -s "$dir/sessao.txt" ]; then
@@ -48,7 +48,7 @@ else
   texto="$(cat "$pedido")"; args=()
 fi
 "$HOME/.local/bin/claude" -p "$texto" "${args[@]}" --output-format stream-json --verbose \
-  --dangerously-skip-permissions >> "$dir/eventos.jsonl" 2>> "$dir/erros.log" &
+  --dangerously-skip-permissions < /dev/null >> "$dir/eventos.jsonl" 2>> "$dir/erros.log" &
 pid=$!
 # Guarda o id da sessão assim que ele aparece (primeiro evento), para a retomada.
 for _ in $(seq 1 60); do
