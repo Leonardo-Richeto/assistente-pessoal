@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Menu para o celular: digite "vm" no i7. Instalado em ~/bin/vm do i7 (ver vm-dev/README.md).
+VM="dev@192.168.122.22"; CHAVE="$HOME/.ssh/vm_dev"
+na_vm() { ssh -t -q -i "$CHAVE" "$VM" "$@"; }
+while true; do
+  printf '\n1) acompanhar ao vivo (sair: Ctrl-b e depois d)\n2) estado das tarefas\n3) ler relatórios\n4) entrar na VM\n0) sair\n> '
+  read -r op || exit 0
+  case "$op" in
+    1) na_vm 'tmux attach -t "$(tmux ls -F "#{session_created} #{session_name}" 2>/dev/null | sort -n | tail -1 | cut -d" " -f2)" 2>/dev/null || echo "nenhuma tarefa rodando"' ;;
+    2) na_vm 'for d in $(ls -t ~/tarefas | head -4); do ~/bin/tarefa.sh "$d" --estado | head -2; echo; done' ;;
+    3) na_vm 'ls -t ~/entregas/*.md 2>/dev/null | head -4 | xargs -r cat | less -R' ;;
+    4) na_vm ;;
+    0|q|"") exit 0 ;;
+  esac
+done
