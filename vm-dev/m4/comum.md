@@ -3,10 +3,10 @@
 - Repositório: `~/agente-whatsapp`, branch `sprint-final`. Leia antes `AGENTS.md`, `ACOMPANHAMENTO.md` § 1 e
   `docs/retomada-2026-12-16.md`. Não mexa em `SPRINT*.md`.
 - Você está numa VM isolada, sem ninguém olhando. Não pergunte nada: decida o técnico sozinho e registre no relatório.
-- **Regra de negócio:** só implemente comportamento que a loja ou o cliente vê se uma ficha **aprovada** de
-  `docs/regras-de-negocio.md` cobrir, ou se for defeito claro contra ficha aprovada ou contra o cadastro. Se a correção
-  exigir regra nova, escreva a ficha com status "proposta" (próximo número livre), não escreva código dela, faça o
-  commit só da ficha e da investigação e diga isso no relatório.
+- **Norte:** resolva cada caso como um bom atendente: claro para o cliente, sem gravar errado, sem bug. Detalhe de
+  atendimento e caso de borda você decide sozinho, da forma mais simples, com teste; registre em uma linha em
+  "Decidi sozinho". Não multiplique exceções. Só pare e deixe para o Leonardo o que mudar escopo, dinheiro cobrado
+  ou algo irreversível: aí escreva a ficha como "proposta", sem código dela, e diga no relatório.
 - **Testes:** só com Docker Compose em projeto próprio e `--build`, por exemplo
   `docker compose -p m4 --profile test run --rm --build tests pytest -q tests/...` (o hook `guarda_docker.py` exige).
   Rode os testes do que mudou e, antes do commit, a suíte inteira uma vez. Um processo de teste por vez.
