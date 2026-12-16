@@ -12,8 +12,12 @@ ipt -A VMDEV-IN -i "$VM_PONTE" -p udp -m multiport --dports 53,67 -j ACCEPT
 ipt -A VMDEV-IN -i "$VM_PONTE" -p tcp --dport 53 -j ACCEPT
 ipt -A VMDEV-IN -i "$VM_PONTE" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ipt -A VMDEV-IN -i "$VM_PONTE" -j DROP
-# DOCKER-USER vem antes da política DROP do Docker no FORWARD; INPUT pega o que a VM manda ao próprio host.
-ipt -N DOCKER-USER 2>/dev/null || true
-ipt -C DOCKER-USER -j VMDEV-FWD 2>/dev/null || ipt -I DOCKER-USER 1 -j VMDEV-FWD
-ipt -C INPUT -j VMDEV-IN 2>/dev/null || ipt -I INPUT 1 -j VMDEV-IN
+# Primeira regra do FORWARD e do INPUT: as do libvirt aceitam a VM antes do DOCKER-USER (visto em 2026-12-16).
+# O libvirt põe as dele no topo de novo quando a rede sobe; o hook vm-dev/hook-rede-libvirt reaplica este script.
+for par in "FORWARD VMDEV-FWD" "INPUT VMDEV-IN"; do
+  set -- $par
+  while ipt -D "$1" -j "$2" 2>/dev/null; do :; done
+  ipt -I "$1" 1 -j "$2"
+done
+ipt -D DOCKER-USER -j VMDEV-FWD 2>/dev/null || true
 echo "firewall da VM: ok"

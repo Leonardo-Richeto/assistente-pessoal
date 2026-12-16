@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# /etc/libvirt/hooks/network: reaplica o isolamento da VM depois que o libvirt sobe a rede "default".
+[ "$1" = default ] && [ "$2" = started ] && /bin/bash /srv/assistente/app/vm-dev/firewall.sh >/dev/null 2>&1
+exit 0
