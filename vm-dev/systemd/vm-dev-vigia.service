@@ -1,0 +1,6 @@
+[Unit]
+Description=Desliga a VM de desenvolvimento se faltar disco ou memória ao host
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/assistente/app/vm-dev/vigia.sh

@@ -1,0 +1,12 @@
+[Unit]
+Description=Isolamento da VM de desenvolvimento (vm-dev/firewall.sh)
+After=docker.service libvirtd.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/assistente/app/vm-dev/firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
