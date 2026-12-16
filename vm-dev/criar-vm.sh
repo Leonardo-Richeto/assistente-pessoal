@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cria a VM de desenvolvimento no i7 (KVM + libvirt). Roda como root. Uso: criar-vm.sh <chave_publica>...
-# Sem inicialização automática (a VM não liga sozinha com o i7).
+# Sem inicialização automática (a VM não liga sozinha com o i7). --video vga é obrigatório: sem placa de vídeo a
+# imagem do Debian 13 reinicia em ciclo logo depois do GRUB (visto em 2026-12-16).
 set -euo pipefail
 cd "$(dirname "$0")"; source ./comum.sh
 [ $# -ge 1 ] || { echo "uso: $0 <arquivo .pub>..."; exit 1; }
@@ -34,6 +35,6 @@ UD
 os=debian13; osinfo-query os 2>/dev/null | grep -q " debian13 " || os=debian12
 virt-install --name "$VM_NOME" --memory "$VM_RAM_MIB" --vcpus "$VM_VCPUS" --cpu host-passthrough \
   --disk "path=$VM_DISCO,format=qcow2,bus=virtio" --import --osinfo "$os" --network network=default \
-  --cloud-init "user-data=$tmp/user-data" --graphics none --noautoconsole
+  --cloud-init "user-data=$tmp/user-data" --graphics none --video vga --noautoconsole
 virsh autostart --disable "$VM_NOME" >/dev/null
 echo "VM $VM_NOME criada"
