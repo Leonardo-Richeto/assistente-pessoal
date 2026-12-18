@@ -326,3 +326,52 @@ async def test_resposta_nao_transfere_autorizacao(amb, monkeypatch):
     monkeypatch.setattr("assistente.enfileiramento.monotonic", lambda: 301)
     with pytest.raises(ToolError, match="expirada"):
         await pedidos.pedir(ctx, p)
+
+
+@pytest.mark.parametrize("modo", ["legacy", "2026-07-28"])
+@pytest.mark.parametrize("recusar", [None, 2, 5])
+async def test_escopo_longo_no_cliente(amb, modo, recusar):
+    from fastmcp.client.elicitation import ElicitResult
+
+    paginas = []
+    texto = "Inicio. " + "Avaliar entrega em copia local. " * 24 + "FIM DO ESCOPO"
+
+    async def ler(mensagem, modelo, params, contexto):
+        sem_pedido(amb)
+        paginas.append(mensagem)
+        assert len(mensagem.splitlines()) <= 3
+        assert all(len(linha) <= 120 for linha in mensagem.splitlines())
+        campo = "continuar" if len(paginas) <= 4 else "aprovar"
+        assert list(params.requested_schema["properties"]) == [campo]
+        if len(paginas) == recusar:
+            return ElicitResult(action="decline")
+        return {campo: True}
+
+    async with Client(app_escrita(amb), mode=modo, elicitation_handler=ler) as c:
+        dados = PEDIDO | {"escopo": texto}
+        if recusar:
+            with pytest.raises(ToolError):
+                await c.call_tool(TOOL, dados)
+            assert len(paginas) == recusar
+            sem_pedido(amb)
+            return
+        resultado = (await c.call_tool(TOOL, dados)).data
+        assert (await c.call_tool(TOOL, dados)).data["id"] == resultado["id"]
+        assert len(paginas) == 5
+        assert all(resultado["sha256"][:10] in p for p in paginas)
+        assert "".join("".join(p.splitlines()[1:]) for p in paginas[:-1]) == texto
+        assert PROJETO in paginas[-1] and PEDIDO["base_git"] in paginas[-1]
+
+
+def test_mensagem_substituicao_e_tamanho_maximo():
+    from assistente.enfileiramento import Aceite, Leitura, formularios
+    from assistente.pedido_fila import Pedido
+
+    for escopo in ("a" * 800, "🚲" * 800):
+        pedido = Pedido(DONO, "p"*80, 2, "b"*64, escopo,
+                        ("ler_repositorio", "escrever_repositorio", "executar_testes"))
+        partes = formularios(pedido)
+        assert all(m is Leitura for _, m in partes[:-1]) and partes[-1][1] is Aceite
+        assert "Substitui" in partes[-2][0]
+        assert "".join("".join(p.splitlines()[1:]) for p, _ in partes[:-2]) == escopo
+        assert all(len(linha.encode("utf-16-le")) <= 240 for p, _ in partes for linha in p.splitlines())
