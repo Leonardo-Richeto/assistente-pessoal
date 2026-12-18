@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from .db import Bancos
-from .modelos import (ESTADOS_FINAIS, PREFIXO_CHAVE_DO_SISTEMA, TIPOS_EVENTO_DO_SISTEMA, Auditoria, PlanoVersao,
+from .modelos import (AUDITORIA_FILA, ESTADOS_FINAIS, PREFIXO_CHAVE_DO_SISTEMA, TIPOS_EVENTO_DO_SISTEMA, Auditoria, PlanoVersao,
                       Trabalho, TrabalhoAviso, TrabalhoDecisao, TrabalhoDependencia, TrabalhoEvento)
 from .segredos import achar_segredo
 
@@ -66,7 +66,7 @@ MAX_EVIDENCIAS = 20
 MAX_OPCOES = 10
 MAX_BYTES_JSON = 16_384
 LIMITE_EVENTOS = 500
-FERRAMENTA = "fila_trabalhos"  # coluna `auditoria.ferramenta`
+FERRAMENTA = AUDITORIA_FILA  # coluna `auditoria.ferramenta`
 SISTEMA = "sistema"  # autor das transições que ninguém pediu (contato incerto)
 
 _IDENTIDADE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,79}")  # titular, executor, ator, usuário (80)

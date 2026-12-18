@@ -24,7 +24,8 @@ from sqlalchemy.exc import IntegrityError
 
 from . import saude_consulta
 from .db import Bancos
-from .modelos import Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
+from .fila_mcp import LEITURAS_FILA, conta_da_sessao
+from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
 from .registro import anotar_auditoria, identidade
 
 LEITURA = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -200,7 +201,8 @@ def _gasto(g: Gasto) -> dict:
             "conferido": g.conferido, "previsto": g.previsto}
 
 
-def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo") -> FastMCP:
+def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *,
+                         fila_titular: str | None = None) -> FastMCP:
     mcp = FastMCP(
         "banco",
         instructions=(
@@ -745,7 +747,11 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo") -
         acao: AcaoAuditoria | None = None,
     ) -> list[dict]:
         """Últimas escritas feitas pelas ferramentas (banco, vault, Paperless) e tentativas negadas."""
-        q = select(Auditoria)
+        # O histórico interno inclui dados de várias contas e projetos, inclusive decisões.
+        # Preservar os registros no banco sem expô-los pela consulta geral.
+        q = select(Auditoria).where(Auditoria.ferramenta != AUDITORIA_FILA)
+        if not fila_titular or conta_da_sessao() != fila_titular:
+            q = q.where(Auditoria.ferramenta.not_in(LEITURAS_FILA))
         if tabela:
             q = q.where(Auditoria.tabela == tabela)
         if acao:
@@ -777,6 +783,8 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo") -
         # chamadas grava o momento em UTC; no SQLite (sem fuso) o limite precisa ir em UTC também.
         de, ate = (m.astimezone(timezone.utc) for m in _intervalo(inicio, fim, tz))
         q = select(Chamada).where(Chamada.momento >= de, Chamada.momento < ate)
+        if not fila_titular or conta_da_sessao() != fila_titular:
+            q = q.where(Chamada.ferramenta.not_in(LEITURAS_FILA))
         if ferramenta and ferramenta.strip():  # vazio ou só espaços = sem filtro
             q = q.where(Chamada.ferramenta == ferramenta.strip())
         if cliente and cliente.strip():

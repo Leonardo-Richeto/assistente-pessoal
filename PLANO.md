@@ -404,7 +404,7 @@ hábitos marcar (3 a 5).
 - [x] [Ficha 24](P3.md) aprovada em 18/12/2026. A fila continua inativa.
 - [x] P5 — Infraestrutura e teste de carga realizados no piloto M2.
 - [x] P6 — [Passagem de um repositório fictício entre Mac e VM](docs/ensaio-p6.md).
-- [ ] Implementar e testar as consultas da Ficha 24 com identidade da sessão e isolamento por projeto, antes de expor a fila.
+- [x] Consultas MCP da Ficha 24 com identidade da sessão, isolamento por projeto e auditoria. Desativadas por padrão.
 
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.

@@ -19,6 +19,7 @@ from .auth import GitHubRestrito, GoogleRestrito
 from .banco import ESCRITAS_BANCO, LEITURAS_BANCO, criar_servidor_banco
 from .config import Config, config
 from .db import Bancos
+from .fila_mcp import LEITURAS_FILA, registrar_consultas, titular_configurado
 from .i7 import ESCRITAS_I7, LEITURAS_I7, ClienteControle, criar_servidor_i7
 from .rede import ESCRITAS_REDE, LEITURAS_REDE, ClienteAdGuard, criar_servidor_rede
 from .registro import RegistroChamadas
@@ -165,7 +166,8 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     bancos = Bancos.de_urls(cfg.database_url_leitura, cfg.database_url_escrita)
 
     app = FastMCP("assistente-pessoal", instructions=INSTRUCOES.format(nome=cfg.nome_usuario, fuso=cfg.fuso), auth=_auth(cfg))
-    app.mount(criar_servidor_banco(bancos, cfg.tz, cfg.nome_usuario))
+    titular = titular_configurado(cfg)
+    app.mount(criar_servidor_banco(bancos, cfg.tz, cfg.nome_usuario, fila_titular=titular))
 
     if cfg.paperless_url and cfg.paperless_api_key:
         _montar_peca(app, "paperless", create_proxy({"mcpServers": {"paperless": {
@@ -208,16 +210,18 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # Vê toda chamada, inclusive das peças e das negadas. Falha fechado: fora das leituras
     # conhecidas e das escritas do banco (que já se auditam), grava `escrever` antes da chamada.
     # Também grava cada chamada (inclusive leitura) em `chamadas`, com a origem (Passo 8b3).
-    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7,
+    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA,
                                       auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
+    if titular:
+        registrar_consultas(app, bancos, titular)
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
-    #   RegistroChamadas → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
+    #   RegistroChamadas → AcessoFila (opcional) → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e
     # `erro` em `auditoria`), e nada é escrito antes da barreira e da trava (nem a foto do CommitPorEscrita).
     # Barreira de segredo (Ficha 5, regra 5): falha fechado, vigia tudo que não está nas leituras conhecidas (escritas
     # do banco, as nossas do vault, as do mcpvault e qualquer nome novo). Paperless (`paperless_*`) fica de fora (a
     # regra fala de vault e banco; documento tem número de conta e upload é binário).
-    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7))
+    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA))
     # vault_write_note sem mode append/prepend é recusada antes da peça.
     app.add_middleware(TravaEscritaVault())
     # Mais por dentro ainda: antes de uma escrita do mcpvault, foto da nota se o dono a mudou sem commit (sem a

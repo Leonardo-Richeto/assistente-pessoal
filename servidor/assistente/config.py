@@ -77,6 +77,7 @@ class Config(BaseSettings):
     # Controle do i7 (Ficha 23). Só na instância do Leonardo; vazio = sem as ferramentas do i7.
     controle_url: str = ""
     controle_token: str = ""
+    fila_titular: str = ""  # Conta autenticada autorizada na instância pessoal (Ficha 24).
 
     fuso: str = "America/Sao_Paulo"
 

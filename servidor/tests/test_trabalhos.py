@@ -1417,3 +1417,28 @@ async def test_p4_recusa_outro_titular(amb):
         with pytest.raises(ToolError):
             await cliente.call_tool("pausar_trabalho", {"tid": outro, "geracao": 1})
         assert ExecutorSimulado(amb).ciclo() is None
+
+
+@so_pg
+async def test_consultas_mcp_papeis_postgres(amb, monkeypatch):
+    """A consulta e a auditoria funcionam com os GRANTs do piloto."""
+    from types import SimpleNamespace
+
+    from fastmcp import Client, FastMCP
+
+    from assistente import registro
+    from assistente.fila_mcp import PROJETO, registrar_consultas
+
+    app = FastMCP("piloto")
+    monkeypatch.setattr(registro, "get_access_token",
+                        lambda: SimpleNamespace(claims={"identidade": amb.titular}))
+    registrar_consultas(app, amb.fila.bancos, amb.titular)
+    amb.projeto = PROJETO
+    tid = amb.trabalho()["id"]
+    amb.fila.reservar("vm", trabalho_id=tid, titular=amb.titular)
+    amb.fila.pedir_decisao(tid, 1, "vm", "Continuar?", ["sim", "não"])
+    async with Client(app) as c:
+        assert (await c.call_tool("consultar_fila", {})).data["itens"][0]["id"] == tid
+        assert (await c.call_tool("consultar_pendencias", {})).data["itens"][0]["trabalho_id"] == tid
+        assert (await c.call_tool("consultar_entrega", {"trabalho_id": tid})).data["estado"] == "aguardando_decisao"
+        assert (await c.call_tool("consultar_eventos", {"trabalho_id": tid})).data["itens"] == []
