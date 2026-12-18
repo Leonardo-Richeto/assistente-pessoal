@@ -401,7 +401,10 @@ hábitos marcar (3 a 5).
 
 - [x] P3 — Fila transacional e contrato de retomada, sem ativação.
 - [x] P4 — Simulação com FastMCP em memória, pausa, retomada e dependências independentes.
-- [ ] Revisar a [proposta da Ficha 24](P3.md) com Leonardo antes de expor a fila.
+- [x] [Ficha 24](P3.md) aprovada em 18/12/2026. A fila continua inativa.
+- [x] P5 — Infraestrutura e teste de carga realizados no piloto M2.
+- [x] P6 — [Passagem de um repositório fictício entre Mac e VM](docs/ensaio-p6.md).
+- [ ] Implementar e testar as consultas da Ficha 24 com identidade da sessão e isolamento por projeto, antes de expor a fila.
 
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.

@@ -2093,3 +2093,10 @@ texto livre pela Fase 8.4.
 2. Todos os serviços do i7 entram na lista; `tailscale` com aviso sempre.
 3. Auditoria sem prazo para apagar, como as outras escritas.
 4. Fora de casa, só a Alexa fica ao alcance para ligar o i7.
+
+## Ficha 24 — Autorização da fila de desenvolvimento
+
+**Aprovada por Leonardo em 18/12/2026.** [Regras e testes de aceite](../P3.md#ficha-24--autorização-da-fila-de-desenvolvimento).
+O executor fica limitado a ler, editar e testar a cópia isolada do agente WhatsApp, conforme a versão aprovada.
+Sem commit pelo executor, push, deploy, migração real, acesso à produção ou mensagens externas.
+A aprovação não liga o conector nem o executor.
