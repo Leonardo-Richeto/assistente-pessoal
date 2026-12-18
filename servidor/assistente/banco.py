@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import saude_consulta
 from .db import Bancos
-from .fila_mcp import LEITURAS_FILA, conta_da_sessao
+from .fila_mcp import FERRAMENTAS_FILA, conta_da_sessao
 from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
 from .registro import anotar_auditoria, identidade
 
@@ -751,7 +751,7 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
         # Preservar os registros no banco sem expô-los pela consulta geral.
         q = select(Auditoria).where(Auditoria.ferramenta != AUDITORIA_FILA)
         if not fila_titular or conta_da_sessao() != fila_titular:
-            q = q.where(Auditoria.ferramenta.not_in(LEITURAS_FILA))
+            q = q.where(Auditoria.ferramenta.not_in(FERRAMENTAS_FILA))
         if tabela:
             q = q.where(Auditoria.tabela == tabela)
         if acao:
@@ -784,7 +784,7 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
         de, ate = (m.astimezone(timezone.utc) for m in _intervalo(inicio, fim, tz))
         q = select(Chamada).where(Chamada.momento >= de, Chamada.momento < ate)
         if not fila_titular or conta_da_sessao() != fila_titular:
-            q = q.where(Chamada.ferramenta.not_in(LEITURAS_FILA))
+            q = q.where(Chamada.ferramenta.not_in(FERRAMENTAS_FILA))
         if ferramenta and ferramenta.strip():  # vazio ou só espaços = sem filtro
             q = q.where(Chamada.ferramenta == ferramenta.strip())
         if cliente and cliente.strip():

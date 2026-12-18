@@ -83,6 +83,7 @@ services:
       PROXIES_CONFIAVEIS: ${PROXIES_CONFIAVEIS:-}
       CLIENTES_TTL_DIAS: ${CLIENTES_TTL_DIAS:-1}
       NOME_USUARIO: ${NOME_USUARIO:-Leonardo}
+      FILA_ENFILEIRAR: ${FILA_ENFILEIRAR:-false}
       FILA_TITULAR: ${FILA_TITULAR:-}
       # Caminho DENTRO do container: vazio desliga o vault; /vault liga.
       VAULT_PATH: ${VAULT_PATH:-}

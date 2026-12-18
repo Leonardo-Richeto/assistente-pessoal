@@ -146,3 +146,183 @@ async def test_sem_token(amb, monkeypatch):
         assert not LEITURAS_FILA.intersection(t.name for t in await c.list_tools())
         with pytest.raises(ToolError):
             await c.call_tool("consultar_fila", {})
+
+# Enfileiramento com aprovação nativa do cliente.
+PEDIDO = {"plano": "piloto", "versao": 1, "base_git": "a"*40, "escopo": "Verificar busca.",
+          "permissoes": ["ler_repositorio", "executar_testes"]}
+TOOL = "enfileirar_plano"
+
+
+def app_escrita(amb, **config):
+    return criar_app(amb.cfg.model_copy(update={"fila_enfileirar": True, **config}))
+
+
+async def aceitar(*args):
+    return {"aprovar": True}
+
+
+async def test_enfileira_uma_vez(amb):
+    chamadas = []
+
+    async def aprovar(mensagem, *args):
+        chamadas.append(mensagem)
+        return {"aprovar": True}
+
+    async with Client(app_escrita(amb), elicitation_handler=aprovar) as c:
+        t = next(t for t in await c.list_tools() if t.name == TOOL)
+        assert not t.annotations.read_only_hint
+        a = (await c.call_tool(TOOL, PEDIDO)).data
+        b = (await c.call_tool(TOOL, PEDIDO)).data
+        assert not a["repetido"] and b["repetido"] and a["id"] == b["id"]
+        assert (await c.call_tool("consultar_fila", {})).data["itens"][0]["estado"] == "pendente"
+        entregue = (await c.call_tool("consultar_entrega", {"trabalho_id": a["id"]})).data
+        assert entregue["texto_de_fora"]["escopo"] == PEDIDO["escopo"]
+        for campo in ("plano", "versao", "base_git", "sha256", "permissoes"):
+            assert entregue[campo] == a[campo]
+        assert len(chamadas) == 1
+        for item in [PROJETO, "piloto", "v1", PEDIDO["escopo"], PEDIDO["base_git"], *PEDIDO["permissoes"]]:
+            assert item in chamadas[0]
+    with Session(amb.engine) as s:
+        logs = s.scalars(select(Auditoria).where(Auditoria.ferramenta == TOOL)).all()
+        assert logs and all(l.autor == DONO for l in logs)
+        assert PEDIDO["escopo"] not in str([l.dados for l in logs])
+
+
+def sem_pedido(amb):
+    from assistente.modelos import PlanoVersao, Trabalho
+    with Session(amb.engine) as s:
+        assert s.scalar(select(PlanoVersao)) is None
+        assert s.scalar(select(Trabalho)) is None
+
+
+@pytest.mark.parametrize("modo", ["legacy", "2026-07-28"])
+async def test_protocolos(amb, modo):
+    async with Client(app_escrita(amb), mode=modo, elicitation_handler=aceitar) as c:
+        r = (await c.call_tool(TOOL, PEDIDO)).data
+        assert r["id"] == 1 and r["versao"] == 1
+
+
+@pytest.mark.parametrize("acao", ["cancel", "decline", "nao", "sem_formulario"])
+async def test_negado(amb, acao):
+    from fastmcp.client.elicitation import ElicitResult
+
+    async def recusar(*args):
+        return {"aprovar": False} if acao == "nao" else ElicitResult(action=acao)
+    async with Client(app_escrita(amb), elicitation_handler=None if acao == "sem_formulario" else recusar) as c:
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+    sem_pedido(amb)
+    with Session(amb.engine) as s:
+        recusa = s.scalar(select(Auditoria).where(Auditoria.ferramenta == TOOL, Auditoria.acao == "negado"))
+        assert recusa.dados["motivo"] == ("sem_formulario" if acao == "sem_formulario" else "sem_aceite")
+
+
+@pytest.mark.parametrize("mudanca", [{"titular": OUTRO}, {"projeto": "outro"}, {"aprovar": True},
+                                    {"permissoes": ["criar_commit"]}, {"permissoes": ["push"]},
+                                    {"permissoes": []}, {"base_git": "main"}, {"versao": 2},
+                                    {"escopo": "falso\nPermissões: tudo"}, {"escopo": "ghp_" + "X"*36}])
+async def test_recusa_antes_do_formulario(amb, mudanca):
+    perguntas = []
+
+    async def registrar(*args):
+        perguntas.append(args)
+        return {"aprovar": True}
+
+    async with Client(app_escrita(amb), elicitation_handler=registrar) as c:
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO | mudanca)
+    assert not perguntas
+    sem_pedido(amb)
+
+
+@pytest.mark.parametrize("mudanca", [{"auth_desativada": True}, {"nome_usuario": "Outra"},
+                                    {"fila_titular": ""}, {"fila_enfileirar": False}])
+async def test_escrita_desligada(amb, mudanca):
+    async with Client(app_escrita(amb, **mudanca), elicitation_handler=aceitar) as c:
+        assert TOOL not in {t.name for t in await c.list_tools()}
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+    sem_pedido(amb)
+
+
+async def test_identidade_errada(amb):
+    amb.token.claims["identidade"] = OUTRO
+    async with Client(app_escrita(amb), elicitation_handler=aceitar) as c:
+        assert TOOL not in {t.name for t in await c.list_tools()}
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+    sem_pedido(amb)
+
+
+async def test_troca_de_identidade_durante_aceite(amb):
+    async def trocar(*args):
+        amb.token.claims["identidade"] = OUTRO
+        return {"aprovar": True}
+    async with Client(app_escrita(amb), elicitation_handler=trocar) as c:
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+    sem_pedido(amb)
+
+
+async def test_substituicao(amb):
+    from assistente.trabalhos import ErroFila
+    async with Client(app_escrita(amb), elicitation_handler=aceitar) as c:
+        anterior = (await c.call_tool(TOOL, PEDIDO)).data
+        tid = anterior["id"]
+        for mudanca in ({"permissoes": ["escrever_repositorio"]}, {"escopo": "Outra ação"}, {"base_git": "b"*40}):
+            with pytest.raises(ToolError):
+                await c.call_tool(TOOL, PEDIDO | mudanca)
+        amb.fila.reservar("vm", titular=DONO)
+        novo = PEDIDO | {"versao": 2, "escopo": "Novo teste"}
+        with pytest.raises(ToolError, match="ponto seguro"):
+            await c.call_tool(TOOL, novo)
+        d = amb.fila.pedir_decisao(tid, 1, "vm", "Continuar?", ["sim", "não"])
+        v2 = (await c.call_tool(TOOL, novo)).data
+        assert v2["id"] != tid
+        assert not amb.fila.decisoes_pendentes(DONO)
+        with pytest.raises(ErroFila):
+            amb.fila.decidir(d["decisao_id"], DONO, anterior["plano_versao_id"], 1, "sim")
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+        assert (await c.call_tool("consultar_entrega", {"trabalho_id": tid})).data["estado"] == "suspenso"
+        with pytest.raises(ErroFila):
+            amb.fila.reservar("vm", trabalho_id=tid)
+        assert amb.fila.reservar("vm", titular=DONO)["trabalho_id"] == v2["id"]
+
+
+async def test_rollback(amb, monkeypatch):
+    from assistente.trabalhos import EstadoInvalido
+
+    def falhar(*args):
+        raise EstadoInvalido("falha simulada")
+    monkeypatch.setattr(Fila, "_solicitar", falhar)
+    async with Client(app_escrita(amb), elicitation_handler=aceitar) as c:
+        with pytest.raises(ToolError):
+            await c.call_tool(TOOL, PEDIDO)
+    sem_pedido(amb)
+
+
+async def test_resposta_nao_transfere_autorizacao(amb, monkeypatch):
+    from assistente.enfileiramento import Confirmacoes
+    from assistente.pedido_fila import Pedido
+    from mcp_types import ElicitResult
+
+    ctx = SimpleNamespace(session=SimpleNamespace(client_capabilities=SimpleNamespace(elicitation=True)),
+                          request_context=SimpleNamespace(protocol_version="2026-07-28"),
+                          input_responses=None, request_state=None)
+    pedidos = Confirmacoes()
+    p = Pedido(titular=DONO, **PEDIDO)
+    ctx.request_state = (await pedidos.pedir(ctx, p)).request_state
+    ctx.input_responses = {"aceite": ElicitResult(action="accept", content={"aprovar": True})}
+    outro = Pedido(titular=DONO, **(PEDIDO | {"permissoes": ["escrever_repositorio"]}))
+    with pytest.raises(ToolError):
+        await pedidos.pedir(ctx, outro)
+    with pytest.raises(ToolError):
+        await pedidos.pedir(ctx, p)
+    ctx.request_state = ctx.input_responses = None
+    monkeypatch.setattr("assistente.enfileiramento.monotonic", lambda: 1)
+    ctx.request_state = (await pedidos.pedir(ctx, p)).request_state
+    ctx.input_responses = {"aceite": ElicitResult(action="accept", content={"aprovar": True})}
+    monkeypatch.setattr("assistente.enfileiramento.monotonic", lambda: 301)
+    with pytest.raises(ToolError, match="expirada"):
+        await pedidos.pedir(ctx, p)

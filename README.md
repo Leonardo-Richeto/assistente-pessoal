@@ -40,6 +40,7 @@ Princípios (não mude sem decidir de novo):
 | `servidor/assistente/auth.py` | Login via GitHub ou Google com lista de permitidos |
 | `servidor/assistente/trabalhos.py` | Fila transacional de trabalhos e contrato de retomada (P3). Biblioteca interna, sem executor ou envio de aviso. |
 | `servidor/assistente/fila_mcp.py` | [Consultas MCP da fila](P3.md#consultas-pelo-mcp), desativadas por padrão. |
+| `servidor/assistente/enfileiramento.py` e `pedido_fila.py` | [Aprovação e enfileiramento](P3.md#enfileiramento-pelo-mcp), desligados por padrão. |
 | `servidor/assistente/modelos.py` | Tabelas (SQLAlchemy) |
 | `servidor/alembic/` | Migrações |
 | `deploy/postgres/01-papeis.sh` | Cria os usuários de leitura e escrita |

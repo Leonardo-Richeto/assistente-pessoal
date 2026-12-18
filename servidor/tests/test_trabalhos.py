@@ -1442,3 +1442,64 @@ async def test_consultas_mcp_papeis_postgres(amb, monkeypatch):
         assert (await c.call_tool("consultar_pendencias", {})).data["itens"][0]["trabalho_id"] == tid
         assert (await c.call_tool("consultar_entrega", {"trabalho_id": tid})).data["estado"] == "aguardando_decisao"
         assert (await c.call_tool("consultar_eventos", {"trabalho_id": tid})).data["itens"] == []
+
+
+@pytest.mark.parametrize("divergente", [False, True])
+def test_enfileiramento_mcp_concorrente(amb, divergente):
+    from assistente.pedido_fila import Pedido
+
+    def enviar(texto):
+        return Pedido(amb.titular, "teste", 1, BASE, texto, ("executar_testes",)).confirmar(amb.fila)
+
+    threads, saidas = _lancar([lambda: enviar("Teste"), lambda: enviar("Outro" if divergente else "Teste")])
+    _juntar(threads)
+    erros = [erro for _, erro in saidas if erro]
+    if divergente:
+        assert len(erros) == 1 and isinstance(erros[0], T.ConflitoIdempotencia), erros
+    else:
+        assert not erros, erros
+        assert len({r["id"] for r, _ in saidas}) == 1
+        assert sorted(r["repetido"] for r, _ in saidas) == [False, True]
+    assert amb.auditoria().count(("trabalhos", "solicitar")) == 1
+    assert amb.auditoria().count(("planos_versoes", "aprovar_plano")) == 1
+
+
+@so_pg
+async def test_aprovacao_mcp_com_papeis_e_substituicao(amb, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastmcp import Client, FastMCP
+
+    from assistente import registro
+    from assistente.enfileiramento import registrar_enfileiramento
+    from assistente.fila_mcp import registrar_consultas
+
+    app = FastMCP("piloto")
+    monkeypatch.setattr(registro, "get_access_token",
+                        lambda: SimpleNamespace(claims={"identidade": amb.titular}))
+    registrar_consultas(app, amb.fila.bancos, amb.titular)
+    # O cliente e o executor do ensaio precisam usar o mesmo relógio.
+    monkeypatch.setattr(T, "_agora_utc", amb.relogio)
+    registrar_enfileiramento(app, amb.fila.bancos, amb.titular)
+
+    async def sim(*args):
+        return {"aprovar": True}
+
+    dados = {"plano": "teste", "versao": 1, "base_git": BASE, "escopo": "Testar entrega",
+             "permissoes": ["ler_repositorio", "escrever_repositorio", "executar_testes"]}
+    async with Client(app, elicitation_handler=sim) as c:
+        a = (await c.call_tool("enfileirar_plano", dados)).data
+        assert (await c.call_tool("enfileirar_plano", dados)).data["id"] == a["id"]
+        amb.fila.reservar("vm", trabalho_id=a["id"], titular=amb.titular)
+        amb.fila.pedir_decisao(a["id"], 1, "vm", "Continuar?", ["sim", "não"])
+        from fastmcp.exceptions import ToolError
+        amb.relogio.avancar(121)
+        with pytest.raises(ToolError, match="ponto seguro"):
+            await c.call_tool("enfileirar_plano", dados | {"versao": 2})
+        assert amb.fila.marcar_incertos(amb.titular) == [a["id"]]
+        amb.fila.reconciliar(a["id"], 1, "vm", "retomar", "Retorno confirmado no ensaio")
+        b = (await c.call_tool("enfileirar_plano", dados | {"versao": 2})).data
+        assert (await c.call_tool("consultar_pendencias", {})).data["itens"] == []
+        assert [t["estado"] for t in (await c.call_tool("consultar_fila", {})).data["itens"]] == [
+            "pendente", "suspenso"]
+        assert amb.fila.reservar("vm", titular=amb.titular)["trabalho_id"] == b["id"]

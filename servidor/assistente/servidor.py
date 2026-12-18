@@ -19,7 +19,7 @@ from .auth import GitHubRestrito, GoogleRestrito
 from .banco import ESCRITAS_BANCO, LEITURAS_BANCO, criar_servidor_banco
 from .config import Config, config
 from .db import Bancos
-from .fila_mcp import LEITURAS_FILA, registrar_consultas, titular_configurado
+from .fila_mcp import ESCRITAS_FILA, LEITURAS_FILA, registrar_consultas, titular_configurado
 from .i7 import ESCRITAS_I7, LEITURAS_I7, ClienteControle, criar_servidor_i7
 from .rede import ESCRITAS_REDE, LEITURAS_REDE, ClienteAdGuard, criar_servidor_rede
 from .registro import RegistroChamadas
@@ -211,9 +211,12 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # conhecidas e das escritas do banco (que já se auditam), grava `escrever` antes da chamada.
     # Também grava cada chamada (inclusive leitura) em `chamadas`, com a origem (Passo 8b3).
     app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA,
-                                      auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
+                                      auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7 | ESCRITAS_FILA, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     if titular:
         registrar_consultas(app, bancos, titular)
+        if cfg.fila_enfileirar:
+            from .enfileiramento import registrar_enfileiramento
+            registrar_enfileiramento(app, bancos, titular)
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
     #   RegistroChamadas → AcessoFila (opcional) → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e

@@ -40,7 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from .db import Bancos
-from .modelos import (AUDITORIA_FILA, ESTADOS_FINAIS, PREFIXO_CHAVE_DO_SISTEMA, TIPOS_EVENTO_DO_SISTEMA, Auditoria, PlanoVersao,
+from .modelos import (AUDITORIA_FILA, ESTADOS_FINAIS, MOTIVO_SUBSTITUIDO, PREFIXO_CHAVE_DO_SISTEMA, TIPOS_EVENTO_DO_SISTEMA, Auditoria, PlanoVersao,
                       Trabalho, TrabalhoAviso, TrabalhoDecisao, TrabalhoDependencia, TrabalhoEvento)
 from .segredos import achar_segredo
 
@@ -520,7 +520,7 @@ class Fila:
                 raise DependenciaInvalida(f"Dependência {d} não existe.")
             if t.titular != titular or t.projeto != projeto:
                 raise DependenciaInvalida(f"Dependência {d} é de outro titular ou projeto.")
-            if t.estado in ("falhou", "cancelado"):
+            if t.estado in ("falhou", "cancelado") or t.motivo == MOTIVO_SUBSTITUIDO:
                 raise DependenciaInvalida(f"Dependência {d} está {t.estado} e nunca vai concluir.")
 
     # -- reserva -----------------------------------------------------
@@ -532,7 +532,7 @@ class Fila:
         aberta = (select(TrabalhoDependencia.trabalho_id)
                   .join(dep, dep.id == TrabalhoDependencia.depende_de_id)
                   .where(TrabalhoDependencia.trabalho_id == Trabalho.id, dep.estado != "concluido").exists())
-        consulta = select(Trabalho).where(Trabalho.estado == "pendente", ~aberta)
+        consulta = select(Trabalho).where(Trabalho.estado == "pendente", Trabalho.motivo.is_distinct_from(MOTIVO_SUBSTITUIDO), ~aberta)
         if titular is not None:
             consulta = consulta.where(Trabalho.titular == titular)
         return consulta.order_by(Trabalho.prioridade.desc(), Trabalho.id)
@@ -562,6 +562,8 @@ class Fila:
                 raise NaoEncontrado(f"Trabalho {trabalho_id} não existe.")
             if titular is not None and t.titular != titular:
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} é de outro titular.")
+            if t.motivo == MOTIVO_SUBSTITUIDO:
+                raise ReservaIndisponivel("Trabalho suspenso por substituição do plano.")
             if t.estado != "pendente":
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} não está pendente (estado {t.estado}).")
             abertas = s.scalars(select(TrabalhoDependencia.depende_de_id).join(

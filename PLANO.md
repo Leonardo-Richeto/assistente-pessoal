@@ -405,6 +405,8 @@ hábitos marcar (3 a 5).
 - [x] P5 — Infraestrutura e teste de carga realizados no piloto M2.
 - [x] P6 — [Passagem de um repositório fictício entre Mac e VM](docs/ensaio-p6.md).
 - [x] Consultas MCP da Ficha 24 com identidade da sessão, isolamento por projeto e auditoria. Desativadas por padrão.
+- [x] [Enfileiramento MCP](P3.md#enfileiramento-pelo-mcp) com confirmação interativa, controle de versão e permissões.
+- [ ] Validar a confirmação no cliente de destino em ambiente de teste antes de liberar a escrita.
 
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.
