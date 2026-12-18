@@ -397,5 +397,11 @@ hábitos etc.). Perguntas que ficaram para esse momento: aviso para documentos c
 (recomendação: 60 dias antes); registrar o salário como receita (recomendação: sim); quais
 hábitos marcar (3 a 5).
 
+## Fila de desenvolvimento no Mac e no i7
+
+- [x] P3 — Fila transacional e contrato de retomada, sem ativação.
+- [x] P4 — Simulação com FastMCP em memória, pausa, retomada e dependências independentes.
+- [ ] Revisar a [proposta da Ficha 24](P3.md) com Leonardo antes de expor a fila.
+
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.

@@ -38,6 +38,7 @@ Princípios (não mude sem decidir de novo):
 | `servidor/assistente/sessoes.py` | Importador das sessões do Claude Code (`python -m assistente.sessoes importar`) |
 | `ferramentas/sessoes/` | Hooks `SessionStart`/`SessionEnd` do Claude Code, fila local e envio por SSH |
 | `servidor/assistente/auth.py` | Login via GitHub ou Google com lista de permitidos |
+| `servidor/assistente/trabalhos.py` | Fila transacional de trabalhos e contrato de retomada (P3). Biblioteca: sem MCP, endpoint, executor nem envio de aviso; `P3.md` |
 | `servidor/assistente/modelos.py` | Tabelas (SQLAlchemy) |
 | `servidor/alembic/` | Migrações |
 | `deploy/postgres/01-papeis.sh` | Cria os usuários de leitura e escrita |

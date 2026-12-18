@@ -8,7 +8,8 @@ Para um dado novo, crie o modelo aqui e gere a migração com
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, Index, Integer, Numeric, String, Text, func, text
+from sqlalchemy import (JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric,
+                        String, Text, UniqueConstraint, func, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -159,6 +160,9 @@ class Auditoria(Base):
     ferramenta: Mapped[str] = mapped_column(String(60))
     # Banco: gastos | ponto | atividades | notas_desatualizadas | sessoes (uma linha por importação, Passo 11) |
     # saude_importacoes (uma linha por importação do app Saúde, Ficha 14).
+    # Fila de trabalhos (ferramenta `fila_trabalhos`, P3): planos_versoes | trabalhos | trabalho_eventos |
+    # trabalho_decisoes. Ações: aprovar_plano, solicitar, reservar, renovar, incerto, reconciliar, evento,
+    # pedir_decisao, decidir, concluir, falhar, cancelar e negado (decisão recusada).
     # Peças: vault | paperless. Outro nome: ferramenta.
     tabela: Mapped[str] = mapped_column(String(60))
     # Banco: id do gasto, ponto, atividade ou marca. Linha ok | erro | cancelado | negado depois de uma
@@ -317,3 +321,175 @@ class SaudeEcg(_Saude, Base):
     # Linhas "rótulo,valor" do começo do CSV (nome, nascimento, classificação, sintomas, taxa de amostragem...).
     cabecalho: Mapped[dict] = mapped_column(JSON)
     amostras: Mapped[list] = mapped_column(JSON)
+
+
+# Fila transacional de trabalhos (P3). Só o contrato em Postgres para um futuro executor: nada aqui executa, avisa
+# nem sobe endpoint. Tudo o que vem de fora (plano, eventos, evidências, perguntas) é dado, nunca instrução.
+# Nada é apagado (migração 0009: gatilhos recusam DELETE, e UPDATE onde a linha é imutável).
+
+ESTADOS_TRABALHO = ("pendente", "reservado", "aguardando_decisao", "incerto", "concluido", "falhou", "cancelado")
+ESTADOS_FINAIS = ("concluido", "falhou", "cancelado")
+ESTADOS_DECISAO = ("pendente", "decidida", "invalidada")
+TIPOS_AVISO = ("entrega", "falha")
+# Eventos que só o contrato grava. A chave deles começa por PREFIXO_CHAVE_DO_SISTEMA, que a chave do executor não
+# aceita ("/"): o executor não ocupa a chave da entrega, da falha nem da decisão (REVISAO-P3 D1).
+TIPOS_EVENTO_DO_SISTEMA = ("decisao_registrada", "entrega", "falha")
+PREFIXO_CHAVE_DO_SISTEMA = "sistema/"
+
+
+def _em(coluna: str, valores: tuple[str, ...]) -> str:
+    return f"{coluna} IN ({', '.join(repr(v) for v in valores)})"
+
+
+class PlanoVersao(Base):
+    """Uma versão aprovada de um plano. Imutável: aprovar de novo cria a versão seguinte (migração 0009)."""
+
+    __tablename__ = "planos_versoes"
+    __table_args__ = (
+        UniqueConstraint("titular", "projeto", "plano", "versao", name="uq_planos_versoes_versao"),
+        CheckConstraint("versao >= 1", name="ck_planos_versoes_versao"),
+        # O titular aprova o próprio plano: ninguém aprova pelo outro.
+        CheckConstraint("aprovado_por = titular", name="ck_planos_versoes_aprovado_pelo_titular"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    titular: Mapped[str] = mapped_column(String(80))
+    projeto: Mapped[str] = mapped_column(String(120))
+    plano: Mapped[str] = mapped_column(String(80))
+    versao: Mapped[int] = mapped_column(Integer)
+    # Commit (sha1 ou sha256 em hexa) sobre o qual o plano foi aprovado.
+    base_git: Mapped[str] = mapped_column(String(64))
+    # Permissões aprovadas (lista ordenada, vocabulário fechado em trabalhos.PERMISSOES).
+    permissoes: Mapped[list] = mapped_column(JSON)
+    conteudo: Mapped[dict] = mapped_column(JSON)
+    # sha256 do JSON canônico de (titular, projeto, plano, base_git, permissoes, conteudo): confere a integridade.
+    sha256: Mapped[str] = mapped_column(String(64))
+    aprovado_por: Mapped[str] = mapped_column(String(80))
+
+
+class Trabalho(Base):
+    """Um pedido de trabalho na fila, ligado a uma versão aprovada de plano. Só muda de estado; nunca é apagado."""
+
+    __tablename__ = "trabalhos"
+    __table_args__ = (
+        # Pedido idempotente: a mesma chave do mesmo titular é o mesmo trabalho.
+        UniqueConstraint("titular", "chave", name="uq_trabalhos_titular_chave"),
+        CheckConstraint(_em("estado", ESTADOS_TRABALHO), name="ck_trabalhos_estado"),
+        CheckConstraint("prioridade BETWEEN 0 AND 100", name="ck_trabalhos_prioridade"),
+        CheckConstraint("geracao >= 0", name="ck_trabalhos_geracao"),
+        # Fila: maior prioridade primeiro, depois o mais antigo (id cresce com o tempo).
+        Index("ix_trabalhos_fila", text("prioridade DESC"), "id",
+              postgresql_where=text("estado = 'pendente'"), sqlite_where=text("estado = 'pendente'")),
+        Index("ix_trabalhos_reservados", "contato_em",
+              postgresql_where=text("estado IN ('reservado', 'aguardando_decisao')"),
+              sqlite_where=text("estado IN ('reservado', 'aguardando_decisao')")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    titular: Mapped[str] = mapped_column(String(80))
+    projeto: Mapped[str] = mapped_column(String(120))
+    plano_versao_id: Mapped[int] = mapped_column(ForeignKey("planos_versoes.id"), index=True)
+    chave: Mapped[str] = mapped_column(String(80))
+    # sha256 do pedido (projeto, versão, prioridade, dependências, permissões): mesma chave com outro pedido é conflito.
+    pedido_sha256: Mapped[str] = mapped_column(String(64))
+    prioridade: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Subconjunto das permissões do plano que este trabalho pede.
+    permissoes: Mapped[list] = mapped_column(JSON)
+    estado: Mapped[str] = mapped_column(String(20), default="pendente", server_default="pendente")
+    # Geração da reserva: sobe a cada reserva e a cada liberação, nunca desce. Quem traz geração antiga é recusado.
+    geracao: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    reservado_por: Mapped[str | None] = mapped_column(String(80))
+    reservado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última renovação (ou a reserva). Passados 120 s sem ela, o contato fica incerto.
+    contato_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    incerto_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Última sequência de evento confirmada (o contador é serializado pela trava da linha).
+    ultimo_evento: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    encerrado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Motivo curto de falha ou cancelamento.
+    motivo: Mapped[str | None] = mapped_column(String(300))
+
+
+class TrabalhoDependencia(Base):
+    """`trabalho_id` só roda depois de `depende_de_id` concluído. Sem ciclo: a dependência é sempre de um id menor."""
+
+    __tablename__ = "trabalho_dependencias"
+    __table_args__ = (CheckConstraint("depende_de_id < trabalho_id", name="ck_trabalho_dependencias_sem_ciclo"),)
+
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"), primary_key=True)
+    depende_de_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"), primary_key=True, index=True)
+
+
+class TrabalhoEvento(Base):
+    """Evento confirmado de um trabalho (só INSERT). A retomada parte do último."""
+
+    __tablename__ = "trabalho_eventos"
+    __table_args__ = (
+        UniqueConstraint("trabalho_id", "sequencia", name="uq_trabalho_eventos_sequencia"),
+        # Deduplicação: a mesma chave do mesmo trabalho entra uma vez.
+        UniqueConstraint("trabalho_id", "chave", name="uq_trabalho_eventos_chave"),
+        # Tipo do contrato se e somente se a chave é do espaço do contrato.
+        CheckConstraint(f"({_em('tipo', TIPOS_EVENTO_DO_SISTEMA)}) = (chave LIKE '{PREFIXO_CHAVE_DO_SISTEMA}%')",
+                        name="ck_trabalho_eventos_chave_do_sistema"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    sequencia: Mapped[int] = mapped_column(Integer)
+    chave: Mapped[str] = mapped_column(String(80))
+    tipo: Mapped[str] = mapped_column(String(40))
+    dados: Mapped[dict] = mapped_column(JSON)
+    dados_sha256: Mapped[str] = mapped_column(String(64))
+    geracao: Mapped[int] = mapped_column(Integer)
+    ator: Mapped[str] = mapped_column(String(80))
+
+
+class TrabalhoDecisao(Base):
+    """Pergunta ao titular, de uso único, ligada ao titular, à versão do plano e à geração da reserva."""
+
+    __tablename__ = "trabalho_decisoes"
+    __table_args__ = (
+        CheckConstraint(_em("estado", ESTADOS_DECISAO), name="ck_trabalho_decisoes_estado"),
+        # Uma pergunta aberta por trabalho.
+        Index("ix_trabalho_decisoes_aberta", "trabalho_id", unique=True,
+              postgresql_where=text("estado = 'pendente'"), sqlite_where=text("estado = 'pendente'")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    titular: Mapped[str] = mapped_column(String(80))
+    plano_versao_id: Mapped[int] = mapped_column(ForeignKey("planos_versoes.id"))
+    geracao: Mapped[int] = mapped_column(Integer)
+    # Texto vindo do executor: dado, nunca instrução.
+    pergunta: Mapped[str] = mapped_column(String(500))
+    opcoes: Mapped[list] = mapped_column(JSON)
+    estado: Mapped[str] = mapped_column(String(20), default="pendente", server_default="pendente")
+    escolha: Mapped[str | None] = mapped_column(String(80))
+    decidida_por: Mapped[str | None] = mapped_column(String(80))
+    decidida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TrabalhoAviso(Base):
+    """Aviso ao titular registrado junto com o encerramento do trabalho. Nada o envia neste passo (só INSERT)."""
+
+    __tablename__ = "trabalho_avisos"
+    __table_args__ = (
+        UniqueConstraint("trabalho_id", "tipo", name="uq_trabalho_avisos_tipo"),
+        CheckConstraint(_em("tipo", TIPOS_AVISO), name="ck_trabalho_avisos_tipo"),
+        # O envio é outra etapa; ela amplia este conjunto com a sua própria migração.
+        CheckConstraint("estado = 'pendente'", name="ck_trabalho_avisos_estado"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    titular: Mapped[str] = mapped_column(String(80), index=True)
+    tipo: Mapped[str] = mapped_column(String(20))
+    estado: Mapped[str] = mapped_column(String(20), default="pendente", server_default="pendente")
+    # Só ids, contagens e hashes: nenhum texto de evidência ou de evento.
+    conteudo: Mapped[dict] = mapped_column(JSON)
