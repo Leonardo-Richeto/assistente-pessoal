@@ -496,3 +496,159 @@ class TrabalhoAviso(Base):
     estado: Mapped[str] = mapped_column(String(20), default="pendente", server_default="pendente")
     # Só ids, contagens e hashes: nenhum texto de evidência ou de evento.
     conteudo: Mapped[dict] = mapped_column(JSON)
+
+
+# Execução da fila (migração 0010, noite de 18/12/2026). Tabelas novas, aditivas; nenhuma tabela da 0009 muda.
+# Nada é apagado (gatilhos); as linhas só mudam as colunas de estado que os GRANTs liberam.
+
+ESTADOS_PASSAGEM = ("aberta", "aceita", "cancelada")
+ESTADOS_PAUSA = ("pedida", "aplicada", "encerrada")
+DESFECHOS_PAUSA = ("retomada", "cancelada")
+DIRECOES_ARTEFATO = ("ida", "volta")
+TIPOS_NOTIFICACAO = ("entrega", "falha", "pendencia", "incerto", "resumo")
+ESTADOS_NOTIFICACAO = ("pendente", "enviada", "falhou")
+ORIGENS_METRICA = ("sintetica", "medida")
+GRUPOS_METRICA = ("linha_de_base", "piloto")
+
+
+class TrabalhoPassagem(Base):
+    """Troca segura de reserva entre máquinas (Mac → VM → Mac). Uma aberta por trabalho; só o destino a aceita."""
+
+    __tablename__ = "trabalho_passagens"
+    __table_args__ = (
+        CheckConstraint(_em("estado", ESTADOS_PASSAGEM), name="ck_trabalho_passagens_estado"),
+        CheckConstraint("origem <> destino", name="ck_trabalho_passagens_destino"),
+        Index("ix_trabalho_passagens_aberta", "trabalho_id", unique=True,
+              postgresql_where=text("estado = 'aberta'"), sqlite_where=text("estado = 'aberta'")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    origem: Mapped[str] = mapped_column(String(80))
+    destino: Mapped[str] = mapped_column(String(80))
+    geracao_origem: Mapped[int] = mapped_column(Integer)
+    # sha256 do artefato privado entregue ao destino (conferido por ele antes de trabalhar).
+    artefato_sha256: Mapped[str] = mapped_column(String(64))
+    estado: Mapped[str] = mapped_column(String(20), default="aberta", server_default="aberta")
+    aceita_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    geracao_destino: Mapped[int | None] = mapped_column(Integer)
+    encerrada_por: Mapped[str | None] = mapped_column(String(80))
+
+
+class TrabalhoPausa(Base):
+    """Pausa pedida pelo titular. Vale no próximo ponto seguro do executor; uma ativa por trabalho."""
+
+    __tablename__ = "trabalho_pausas"
+    __table_args__ = (
+        CheckConstraint(_em("estado", ESTADOS_PAUSA), name="ck_trabalho_pausas_estado"),
+        Index("ix_trabalho_pausas_ativa", "trabalho_id", unique=True,
+              postgresql_where=text("estado IN ('pedida', 'aplicada')"),
+              sqlite_where=text("estado IN ('pedida', 'aplicada')")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    titular: Mapped[str] = mapped_column(String(80))
+    estado: Mapped[str] = mapped_column(String(20), default="pedida", server_default="pedida")
+    geracao_pedido: Mapped[int] = mapped_column(Integer)
+    # Pergunta de retomada aberta quando o executor aplica a pausa (vazia se o trabalho não estava reservado).
+    decisao_id: Mapped[int | None] = mapped_column(ForeignKey("trabalho_decisoes.id"))
+    aplicada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    encerrada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    desfecho: Mapped[str | None] = mapped_column(String(20))
+
+
+class TrabalhoSessao(Base):
+    """Sessão do Claude Code ligada a um trabalho e a uma geração. Só INSERT; o envio de sessões não muda."""
+
+    __tablename__ = "trabalho_sessoes"
+    __table_args__ = (UniqueConstraint("trabalho_id", "sessao", name="uq_trabalho_sessoes_sessao"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    geracao: Mapped[int] = mapped_column(Integer)
+    maquina: Mapped[str] = mapped_column(String(80))
+    # Mesmo formato do `sessoes.sessao` (UUID do Claude Code): a ligação é por valor, sem chave estrangeira.
+    sessao: Mapped[str] = mapped_column(String(80))
+
+
+class TrabalhoArtefato(Base):
+    """Artefato privado de uma unidade (ida: base; volta: mudanças). Só metadados e hash; só INSERT."""
+
+    __tablename__ = "trabalho_artefatos"
+    __table_args__ = (
+        UniqueConstraint("trabalho_id", "sha256", name="uq_trabalho_artefatos_sha"),
+        CheckConstraint(_em("direcao", DIRECOES_ARTEFATO), name="ck_trabalho_artefatos_direcao"),
+        CheckConstraint("tamanho > 0", name="ck_trabalho_artefatos_tamanho"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    trabalho_id: Mapped[int] = mapped_column(ForeignKey("trabalhos.id"))
+    geracao: Mapped[int] = mapped_column(Integer)
+    maquina: Mapped[str] = mapped_column(String(80))
+    direcao: Mapped[str] = mapped_column(String(10))
+    sha256: Mapped[str] = mapped_column(String(64))
+    tamanho: Mapped[int] = mapped_column(Integer)
+    base_git: Mapped[str] = mapped_column(String(64))
+    # Árvore Git do resultado (volta), calculada pelo executor e conferida por quem recebe.
+    arvore: Mapped[str | None] = mapped_column(String(64))
+
+
+class Notificacao(Base):
+    """Caixa de saída (P8). Uma linha por aviso, deduplicada pela `chave`. O envio nunca mexe no trabalho."""
+
+    __tablename__ = "notificacoes"
+    __table_args__ = (
+        UniqueConstraint("chave", name="uq_notificacoes_chave"),
+        CheckConstraint(_em("tipo", TIPOS_NOTIFICACAO), name="ck_notificacoes_tipo"),
+        CheckConstraint(_em("estado", ESTADOS_NOTIFICACAO), name="ck_notificacoes_estado"),
+        CheckConstraint("tentativas >= 0", name="ck_notificacoes_tentativas"),
+        Index("ix_notificacoes_fila", "proxima_em",
+              postgresql_where=text("estado = 'pendente'"), sqlite_where=text("estado = 'pendente'")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    titular: Mapped[str] = mapped_column(String(80), index=True)
+    chave: Mapped[str] = mapped_column(String(120))
+    tipo: Mapped[str] = mapped_column(String(20))
+    trabalho_id: Mapped[int | None] = mapped_column(ForeignKey("trabalhos.id"))
+    # Só ids, contagens e estados. O texto é montado por regra no envio; nada vem de modelo.
+    conteudo: Mapped[dict] = mapped_column(JSON)
+    estado: Mapped[str] = mapped_column(String(20), default="pendente", server_default="pendente")
+    tentativas: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    proxima_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    enviada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultimo_erro: Mapped[str | None] = mapped_column(String(120))
+
+
+class MetricaEntrega(Base):
+    """Medidas de uma entrega (P10). `origem` separa dado sintético de medição real; só INSERT."""
+
+    __tablename__ = "metricas_entregas"
+    __table_args__ = (
+        UniqueConstraint("lote", "entrega", name="uq_metricas_entregas_entrega"),
+        CheckConstraint(_em("origem", ORIGENS_METRICA), name="ck_metricas_entregas_origem"),
+        CheckConstraint(_em("grupo", GRUPOS_METRICA), name="ck_metricas_entregas_grupo"),
+        CheckConstraint("tempo_humano_min >= 0 AND custo_centavos >= 0 AND interrupcoes >= 0 AND retrabalho >= 0 "
+                        "AND defeitos >= 0 AND saude BETWEEN 0 AND 100", name="ck_metricas_entregas_valores"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    origem: Mapped[str] = mapped_column(String(20))
+    grupo: Mapped[str] = mapped_column(String(20))
+    lote: Mapped[str] = mapped_column(String(80))
+    entrega: Mapped[str] = mapped_column(String(80))
+    trabalho_id: Mapped[int | None] = mapped_column(Integer)
+    tempo_humano_min: Mapped[float] = mapped_column(Float)
+    custo_centavos: Mapped[int] = mapped_column(Integer)
+    interrupcoes: Mapped[int] = mapped_column(Integer)
+    retrabalho: Mapped[int] = mapped_column(Integer)
+    defeitos: Mapped[int] = mapped_column(Integer)
+    # 0 a 100: testes verdes, sem incerto nem falha de canal (regra em metricas_fila.py).
+    saude: Mapped[int] = mapped_column(Integer)

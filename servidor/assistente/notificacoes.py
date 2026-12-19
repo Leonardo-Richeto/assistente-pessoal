@@ -1,0 +1,244 @@
+"""Caixa de saída e resumo proativo da fila (P8). Desligada por padrão.
+
+- Regras fixas, sem modelo: aviso de entrega ou falha (trabalho_avisos), pendência aberta, contato incerto e um resumo
+  diário. Cada regra vira uma linha em `notificacoes` com chave única (deduplicação), numa transação só, com
+  `ON CONFLICT DO NOTHING`: dois geradores ao mesmo tempo gravam uma linha.
+- Envio direto por um canal simples (webhook HTTP com token), independente de IA. Uma linha por transação, travada
+  com SKIP LOCKED; a chave vai no cabeçalho `Idempotency-Key` para o destino descartar repetição.
+- Retry limitado: até 5 tentativas, com esperas de 5, 15, 30 e 60 s; depois, `falhou`. A meta é chegar em até 60 s
+  quando o canal responde: primeira tentativa no ciclo seguinte (até 10 s); com duas falhas seguidas, a terceira
+  sai até 40 s depois do aviso. Três ou mais falhas passam da meta e ficam registradas em `tentativas`.
+- `trabalho_avisos` não é alterado: o estado de entrega mora em `notificacoes`.
+- O envio nunca toca `trabalhos`: falha do canal não relança nem muda trabalho algum (Ficha 24, "Finalizar e avisar").
+- Texto montado por regra com ids, contagens e estados; nada de texto do executor (pergunta, evidência, motivo).
+- Entrega "pelo menos uma vez": se o processo cair depois do 2xx e antes do commit, a linha volta e sai de novo com
+  a mesma chave. A linha fica travada durante o envio (prazo de 10 s); outros despachantes pulam para a seguinte.
+  Auditoria em `gerar`, `enviar` e `falhou` (adiamentos ficam só em `tentativas`/`ultimo_erro`).
+- Envio externo desligado até o titular escolher o canal (Ficha 24): sem NOTIFICACOES_CANAL, `vigiar` não sobe.
+"""
+
+import argparse
+import logging
+import os
+import sys
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import String, cast, exists, func, literal, select
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.orm import Session
+
+from .db import Bancos
+from .modelos import Auditoria, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
+
+log = logging.getLogger("assistente.notificacoes")
+
+TENTATIVAS_MAX = 5
+ESPERAS_S = (5, 15, 30, 60)
+INTERVALO_S = 10
+RESUMO_HORA = 20  # resumo do dia às 20 h (America/Sao_Paulo), uma vez por dia
+FUSO = ZoneInfo("America/Sao_Paulo")
+FERRAMENTA = "caixa_de_saida"
+AUTOR = "caixa-de-saida"
+
+
+class ErroEnvio(Exception):
+    """O canal não confirmou a entrega."""
+
+
+class Canal(Protocol):
+    def enviar(self, chave: str, titulo: str, texto: str) -> None: ...
+
+
+class CanalWebhook:
+    """POST JSON {chave, titulo, texto} com `Authorization: Bearer` e `Idempotency-Key`. 2xx = entregue."""
+
+    def __init__(self, url: str, token: str, prazo_s: float = 10):
+        import httpx2
+        partes = urlsplit(url)
+        local = partes.scheme == "http" and partes.hostname in ("127.0.0.1", "localhost", "::1")
+        if not (partes.scheme == "https" and partes.hostname) and not local or partes.username or partes.password:
+            raise SystemExit("NOTIFICACOES_URL precisa de https (ou endereço local para teste), sem credencial.")
+        self._url, self._token = url, token
+        self._http = httpx2.Client(timeout=prazo_s, follow_redirects=False)
+
+    def enviar(self, chave: str, titulo: str, texto: str) -> None:
+        import httpx2
+        try:
+            r = self._http.post(self._url, json={"chave": chave, "titulo": titulo, "texto": texto},
+                                headers={"Authorization": f"Bearer {self._token}", "Idempotency-Key": chave})
+        except httpx2.HTTPError as e:
+            raise ErroEnvio(type(e).__name__) from None
+        if not 200 <= r.status_code < 300:
+            raise ErroEnvio(f"HTTP {r.status_code}")
+
+
+def _utc(momento: datetime | None) -> datetime | None:
+    if momento is None:
+        return None
+    return momento if momento.tzinfo else momento.replace(tzinfo=timezone.utc)
+
+
+def montar(n: Notificacao) -> tuple[str, str]:
+    """Texto por regra, só com ids, contagens e estados."""
+    c = n.conteudo or {}
+    tid = n.trabalho_id
+    if n.tipo == "entrega":
+        return (f"Trabalho {tid} entregue",
+                f"O trabalho {tid} ({c.get('projeto')}) foi concluído com {c.get('evidencias', 0)} evidência(s). "
+                "Confira em consultar_entrega.")
+    if n.tipo == "falha":
+        return f"Trabalho {tid} falhou", f"O trabalho {tid} terminou com falha. Veja o motivo em consultar_entrega."
+    if n.tipo == "pendencia":
+        return (f"Pendência no trabalho {tid}",
+                f"O trabalho {tid} espera sua resposta (pendência {c.get('decisao_id')}). Use consultar_pendencias.")
+    if n.tipo == "incerto":
+        return (f"Contato incerto no trabalho {tid}",
+                f"O executor do trabalho {tid} está sem contato desde a geração {c.get('geracao')}. "
+                "Nada foi liberado sozinho.")
+    partes = ", ".join(f"{c.get(k, 0)} {rotulo}" for k, rotulo in (
+        ("concluidos", "concluído(s)"), ("falhas", "falha(s)"), ("pendencias", "pendência(s)"),
+        ("incertos", "incerto(s)"), ("em_execucao", "em execução"), ("na_fila", "na fila")))
+    return f"Resumo da fila em {c.get('data')}", f"Hoje: {partes}."
+
+
+class CaixaDeSaida:
+    def __init__(self, bancos: Bancos, titular: str, agora: Callable[[], datetime] | None = None,
+                 fuso: ZoneInfo = FUSO, resumo_hora: int = RESUMO_HORA):
+        self.bancos, self.titular, self.fuso, self.resumo_hora = bancos, titular, fuso, resumo_hora
+        self._agora = agora or (lambda: datetime.now(timezone.utc))
+
+    # -- regras --------------------------------------------------------
+
+    def gerar(self) -> int:
+        """Aplica as regras numa transação. Devolve quantas notificações novas entraram (repetidas não contam)."""
+        agora = self._agora()
+        with self.bancos.escrita.begin() as s:
+            linhas = list(self._regras(s, agora))
+            if not linhas:
+                return 0
+            inserir = postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert
+            comando = inserir(Notificacao.__table__).values(linhas).on_conflict_do_nothing(
+                index_elements=["chave"]).returning(Notificacao.__table__.c.id)
+            novas = s.execute(comando).scalars().all()
+            for nid in novas:
+                s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=nid, acao="gerar",
+                                dados={}, autor=AUTOR))
+            return len(novas)
+
+    def _regras(self, s: Session, agora: datetime):
+        base = dict(titular=self.titular, estado="pendente", tentativas=0, proxima_em=agora, criado_em=agora)
+        def sem_linha(prefixo: str, coluna):
+            # Só o que ainda não virou notificação: o custo não cresce com o histórico.
+            return ~exists().where(Notificacao.chave == literal(prefixo) + cast(coluna, String))
+        avisos = select(TrabalhoAviso).where(TrabalhoAviso.titular == self.titular,
+                                             sem_linha("aviso:", TrabalhoAviso.id))
+        for a in s.scalars(avisos):
+            yield {**base, "chave": f"aviso:{a.id}", "tipo": a.tipo, "trabalho_id": a.trabalho_id,
+                   "conteudo": {"aviso_id": a.id, "projeto": (a.conteudo or {}).get("projeto"),
+                                "evidencias": (a.conteudo or {}).get("evidencias", 0)}}
+        abertas = select(TrabalhoDecisao).join(Trabalho, Trabalho.id == TrabalhoDecisao.trabalho_id).where(
+            TrabalhoDecisao.titular == self.titular, TrabalhoDecisao.estado == "pendente",
+            TrabalhoDecisao.geracao == Trabalho.geracao, sem_linha("pendencia:", TrabalhoDecisao.id))
+        for d in s.scalars(abertas):
+            yield {**base, "chave": f"pendencia:{d.id}", "tipo": "pendencia", "trabalho_id": d.trabalho_id,
+                   "conteudo": {"decisao_id": d.id, "geracao": d.geracao}}
+        for t in s.scalars(select(Trabalho).where(Trabalho.titular == self.titular, Trabalho.estado == "incerto")):
+            yield {**base, "chave": f"incerto:{t.id}:{t.geracao}", "tipo": "incerto", "trabalho_id": t.id,
+                   "conteudo": {"geracao": t.geracao}}
+        local = agora.astimezone(self.fuso)
+        if local.hour >= self.resumo_hora:
+            # titular tem até 80 caracteres: a chave inteira cabe nos 120 da coluna, sem cortar (sem colisão)
+            yield {**base, "chave": f"resumo:{self.titular}:{local.date().isoformat()}", "tipo": "resumo",
+                   "trabalho_id": None, "conteudo": self._resumo(s, local)}
+
+    def _resumo(self, s: Session, local: datetime) -> dict:
+        inicio = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+        def conta(*condicoes):
+            return s.scalar(select(func.count(Trabalho.id)).where(Trabalho.titular == self.titular, *condicoes))
+        return {"data": local.date().isoformat(),
+                "concluidos": conta(Trabalho.estado == "concluido", Trabalho.encerrado_em >= inicio),
+                "falhas": conta(Trabalho.estado == "falhou", Trabalho.encerrado_em >= inicio),
+                "pendencias": s.scalar(select(func.count(TrabalhoDecisao.id)).join(
+                    Trabalho, Trabalho.id == TrabalhoDecisao.trabalho_id).where(
+                    TrabalhoDecisao.titular == self.titular, TrabalhoDecisao.estado == "pendente",
+                    TrabalhoDecisao.geracao == Trabalho.geracao)),
+                "incertos": conta(Trabalho.estado == "incerto"),
+                "em_execucao": conta(Trabalho.estado.in_(("reservado", "aguardando_decisao"))),
+                "na_fila": conta(Trabalho.estado == "pendente")}
+
+    # -- envio ---------------------------------------------------------
+
+    def enviar(self, canal: Canal, limite: int = 20) -> dict:
+        """Envia até `limite` notificações vencidas, uma por transação. Nunca toca `trabalhos`."""
+        resultado = {"enviadas": 0, "adiadas": 0, "falharam": 0}
+        for _ in range(limite):
+            desfecho = self._enviar_uma(canal)
+            if desfecho is None:
+                break
+            resultado[desfecho] += 1
+        return resultado
+
+    def _enviar_uma(self, canal: Canal) -> str | None:
+        agora = self._agora()
+        with self.bancos.escrita.begin() as s:
+            n = s.scalars(select(Notificacao).where(
+                Notificacao.titular == self.titular, Notificacao.estado == "pendente",
+                Notificacao.proxima_em <= agora).order_by(Notificacao.proxima_em, Notificacao.id)
+                .limit(1).with_for_update(skip_locked=True)).first()
+            if n is None:
+                return None
+            titulo, texto = montar(n)
+            n.tentativas += 1
+            try:
+                canal.enviar(n.chave, titulo, texto)
+            except Exception as erro:  # noqa: BLE001 - qualquer falha do canal só adia; nunca derruba o laço
+                n.ultimo_erro = (str(erro) if isinstance(erro, ErroEnvio) else type(erro).__name__)[:120]
+                if n.tentativas >= TENTATIVAS_MAX:
+                    n.estado = "falhou"
+                    s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="falhou",
+                                    dados={"tentativas": n.tentativas, "erro": n.ultimo_erro}, autor=AUTOR))
+                    return "falharam"
+                n.proxima_em = agora + timedelta(seconds=ESPERAS_S[min(n.tentativas, len(ESPERAS_S)) - 1])
+                return "adiadas"
+            n.estado, n.enviada_em, n.ultimo_erro = "enviada", agora, None
+            s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="enviar",
+                            dados={"tentativas": n.tentativas}, autor=AUTOR))
+            return "enviadas"
+
+    def ciclo(self, canal: Canal) -> dict:
+        return {"novas": self.gerar(), **self.enviar(canal)}
+
+    def vigiar(self, canal: Canal, intervalo_s: float = INTERVALO_S, parar: Callable[[], bool] = lambda: False,
+               dormir: Callable[[float], None] = time.sleep) -> None:
+        while not parar():
+            try:
+                self.ciclo(canal)
+            except Exception:  # noqa: BLE001 - banco fora do ar: tenta no próximo ciclo
+                log.exception("caixa de saída: ciclo falhou")
+            dormir(intervalo_s)
+
+
+def main(argv=None) -> int:  # pragma: no cover - serviço
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    analisador = argparse.ArgumentParser(prog="python -m assistente.notificacoes")
+    analisador.add_argument("comando", choices=["vigiar"])
+    analisador.parse_args(argv)
+    if os.environ.get("NOTIFICACOES_CANAL", "") != "webhook":
+        raise SystemExit("Envio externo desligado (NOTIFICACOES_CANAL vazio): os avisos ficam só no banco.")
+    titular = os.environ.get("FILA_TITULAR", "").strip().lower()
+    if not titular:
+        raise SystemExit("Falta FILA_TITULAR.")
+    canal = CanalWebhook(os.environ["NOTIFICACOES_URL"], os.environ["NOTIFICACOES_TOKEN"])
+    bancos = Bancos.de_urls(os.environ["DATABASE_URL_LEITURA"], os.environ["DATABASE_URL_ESCRITA"])
+    CaixaDeSaida(bancos, titular).vigiar(canal)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

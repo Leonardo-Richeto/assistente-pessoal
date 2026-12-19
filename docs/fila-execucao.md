@@ -1,0 +1,287 @@
+# Fila de desenvolvimento Mac + i7: execução real, controles, avisos e métricas
+
+Instalação, ativação, reversão e roteiro do primeiro teste real. **Nada disto está ativado.** Tudo foi escrito e
+testado no Compose de teste (`tarefa-noite-fila-1812`) na noite de 18 para 19/12/2026, com CLI substituta, git
+substituto de leitura, Mac simulado e destinos falsos. Nenhum passo abaixo foi executado no i7, na VM ou no Mac reais.
+
+Valores entre `<...>` são do ambiente de Leonardo e não vão para o repo (D22): usuário, hosts, tokens, caminhos.
+
+## 1. Peças e onde rodam
+
+| Peça | Arquivo | Onde | Liga com | Padrão |
+|---|---|---|---|---|
+| Contrato da fila | `servidor/assistente/trabalhos.py` | i7 (biblioteca) | — | — |
+| Migração aditiva | `servidor/alembic/versions/0010_fila_execucao.py` | i7 | `alembic upgrade head` | não aplicada |
+| Porta da fila | `servidor/assistente/porta_fila.py` | i7 | `PORTA_FILA_ATIVA=true` | desligada |
+| Controles remotos MCP | `servidor/assistente/controle_fila.py` | i7 (servidor MCP) | `FILA_CONTROLAR=true` + `FILA_TITULAR` | desligados |
+| Caixa de saída (P8) | `servidor/assistente/notificacoes.py` | i7 | `NOTIFICACOES_CANAL=webhook` | desligada |
+| Revisão e cota (P9) | `servidor/assistente/revisao_fila.py` | biblioteca | — | só simulação |
+| Métricas (P10) | `servidor/assistente/metricas_fila.py` | biblioteca | — | só gravação explícita |
+| Executor da VM | `vm-dev/executor_fila.py` (+ `ferramentas/fila/unidade.py`, `canal.py`) | VM `vm-dev` | serviço systemd de usuário | não instalado |
+| Cliente do Mac | `ferramentas/fila/cliente_mac.py` (+ `unidade.py`, `canal.py`) | Mac | `python3 cliente_mac.py passo` | não instalado |
+
+Fluxo P7: o Mac reserva o trabalho, empacota a **ida** (commit da base + arquivos; `.env` e segredos não viajam,
+só o hash), envia o artefato pela porta e passa a reserva à `vm-dev`. A VM confere titular, projeto, hash do plano,
+permissões e a base Git (pelos objetos do Git, sem confiar no texto), materializa a cópia isolada com `HEAD` na base,
+roda o `retomada.py` sem alterá-lo, recusa qualquer commit, empacota a **volta** (mudanças + árvore + evidências) e
+passa a reserva de volta ao Mac. O Mac confere, aplica numa pasta de revisão, roda o teste dele e conclui.
+
+## 2. Pré-requisitos (ordem obrigatória)
+
+1. Ficha 24 aprovada (P3.md, 18/12/2026). Qualquer ampliação de permissão volta para Leonardo.
+2. Migração 0009 aplicada em produção (P3.md).
+3. Backup do Postgres antes da 0010 (procedimento de `docs/IMPLANTACAO.md`).
+4. Validação do cliente MCP real (Duet/celular) antes de ligar `FILA_CONTROLAR` — ainda não feita (PLANO.md).
+5. Decisão de Leonardo sobre o canal de aviso antes de ligar `NOTIFICACOES_CANAL` (Ficha 24, "Finalizar e avisar").
+
+## 3. Instalação no i7
+
+### 3.1 Migração 0010
+
+Aditiva: seis tabelas novas (`trabalho_passagens`, `trabalho_pausas`, `trabalho_sessoes`, `trabalho_artefatos`,
+`notificacoes`, `metricas_entregas`), `REVOKE ALL` e GRANTs mínimos (escrita: SELECT/INSERT e UPDATE só nas colunas
+de estado; leitura: SELECT), gatilhos que recusam DELETE e alteração de identidade. Nenhuma tabela da 0009 muda.
+Cada `CREATE` só roda se a tabela não existir.
+
+```bash
+# no i7, pelo procedimento normal de deploy (backup antes)
+docker compose run --rm --build migracao                              # roda alembic upgrade head (0009 e 0010)
+docker compose run --rm migracao alembic current                      # espera 0010
+```
+
+Conferência sem aplicar: `alembic upgrade 0009:0010 --sql` mostra o SQL (o teste
+`test_migracao_0010_offline_e_aditiva` confere os trechos principais).
+
+### 3.2 Usuário e pasta da porta
+
+A porta roda como um usuário dedicado do host (`fila`, sem shell de login), dono do socket e dos artefatos.
+
+```bash
+sudo useradd --system --create-home --shell /usr/sbin/nologin fila
+sudo install -d -o fila -g fila -m 0700 /srv/fila/run /srv/fila/artefatos
+```
+
+### 3.3 Tokens por máquina
+
+Um token por máquina, 32+ caracteres, gerado no i7 e copiado por canal seguro:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # uma vez para vm-dev, outra para mac
+```
+
+No `.env` do i7 (nunca no git):
+
+```dotenv
+PORTA_FILA_ATIVA=true
+FILA_TITULAR=<identidade autenticada de Leonardo, igual à do conector>
+PORTA_FILA_MAQUINAS=vm-dev=executor:<token-vm>,mac=integrador:<token-mac>
+PORTA_FILA_ARTEFATOS=/fila/artefatos
+PORTA_FILA_SOCKET=/fila/run/porta.sock
+PORTA_FILA_MAX_RESERVAS=1
+```
+
+Papéis: `executor` (VM) só reserva trabalho que já passou para ela e cujo plano aprova exatamente leitura, edição e
+testes; `integrador` (Mac) reserva trabalho novo com qualquer subconjunto dessas três que inclua leitura.
+`criar_commit` nunca cabe em papel nenhum.
+
+### 3.4 Serviço da porta (arquivo de override separado)
+
+Não edite o `docker-compose.yml`. Crie no i7, fora do repo, um override (`compose.fila.yml`) a partir deste modelo.
+O serviço fica na rede padrão do projeto, a mesma do Postgres, sem porta publicada:
+
+```yaml
+services:
+  porta-fila:
+    image: <mesma imagem do servidor>
+    command: ["python", "-m", "assistente.porta_fila", "unix"]
+    user: "<uid de fila>:<gid de fila>"
+    env_file: .env
+    environment:
+      DATABASE_URL_LEITURA: ${DATABASE_URL_LEITURA}
+      DATABASE_URL_ESCRITA: ${DATABASE_URL_ESCRITA}
+    volumes:
+      - /srv/fila/run:/fila/run
+      - /srv/fila/artefatos:/fila/artefatos
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+```
+
+```bash
+docker compose -f docker-compose.yml -f deploy/paperless/rede.yml -f compose.fila.yml up -d porta-fila
+ls -l /srv/fila/run/porta.sock     # srw------- fila fila
+```
+
+### 3.5 Canal da VM: túnel SSH aberto pelo i7
+
+A VM não tem rota para o host e continua sem ter. O i7 abre um túnel reverso de socket Unix para dentro da VM.
+
+Na VM, em `/etc/ssh/sshd_config.d/fila.conf`:
+
+```
+StreamLocalBindUnlink yes
+StreamLocalBindMask 0177
+```
+
+No i7, uma unidade systemd do usuário `fila` (`~fila/.config/systemd/user/tunel-fila-vm.service`):
+
+```ini
+[Unit]
+Description=Túnel da porta da fila para a vm-dev
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  -i %h/.ssh/vm-dev-fila -R /home/<usuario-vm>/.fila/porta.sock:/srv/fila/run/porta.sock <usuario-vm>@<vm-dev>
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+A chave `vm-dev-fila` entra no `authorized_keys` da VM com `restrict,port-forwarding,command="/bin/false"`.
+O socket do lado da VM nasce 0600 do usuário da VM. Queda do túnel = o executor vê `ErroTransporte`, tenta de novo e,
+passados 120 s, a fila marca contato incerto até a reconciliação.
+
+### 3.6 Canal do Mac
+
+Duas opções; escolher uma no teste real.
+
+- **Socket por túnel local** (recomendado): no Mac,
+  `ssh -N -L /Users/<usuario>/.fila/porta.sock:/srv/fila/run/porta.sock fila@<i7>` com a chave do Mac no
+  `authorized_keys` de `fila` como `restrict,port-forwarding,command="/bin/false"`. Configuração `"socket"`.
+- **Uma conexão por chamada**: chave do Mac com
+  `restrict,command="/usr/bin/socat - UNIX-CONNECT:/srv/fila/run/porta.sock"` e configuração
+  `"ssh": ["ssh", "-i", "<chave>", "fila@<i7>"]`. Exige `socat` no i7 (instalação fora desta entrega).
+
+O modo `stdio --maquina` da porta existe para quando a porta roda direto no host; com a porta em contêiner, use as
+opções acima.
+
+## 4. Instalação na VM (`vm-dev`)
+
+```bash
+# ao lado do retomada.py da instalação ativa (~/bin, vm-dev/README.md), sem alterá-lo nem sobrescrevê-lo
+install -m 0755 vm-dev/executor_fila.py ~/bin/
+install -m 0644 ferramentas/fila/unidade.py ferramentas/fila/canal.py ~/bin/
+install -d -m 0700 ~/.config/fila ~/.fila
+```
+
+O executor importa `retomada`, `unidade` e `canal` da própria pasta (ou de `../ferramentas/fila`).
+
+`~/.config/fila/executor.json`:
+
+```json
+{"titular": "<identidade de Leonardo>", "maquina": "vm-dev", "devolver_para": "mac",
+ "socket": "/home/<usuario-vm>/.fila/porta.sock"}
+```
+
+`~/.config/fila/token`: o `<token-vm>`, arquivo regular, 0600, do usuário (o executor recusa outro modo).
+
+Serviço de usuário (`~/.config/systemd/user/fila-executor.service`):
+
+```ini
+[Unit]
+Description=Executor da fila (vm-dev)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/bin/executor_fila.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+O executor usa o mesmo diretório de tarefas do `retomada.py` com nomes `fila-<id>-g<geração>`, que não colidem com
+tarefas manuais. Ele nunca comita, não faz push e não tem comando livre: a única execução é a do `retomada.py`.
+Abaixo de 4 GiB livres, não reserva.
+
+## 5. Instalação no Mac
+
+```bash
+install -d -m 0700 ~/.config/fila ~/.local/state/fila ~/fila
+cp ferramentas/fila/{cliente_mac.py,unidade.py,canal.py} ~/fila/
+```
+
+`~/.config/fila/mac.json`:
+
+```json
+{"titular": "<identidade de Leonardo>", "projeto": "agente-whatsapp",
+ "token": "~/.config/fila/token", "socket": "/Users/<usuario>/.fila/porta.sock",
+ "repo": "~/<caminho do repo do agente>", "teste": ["<comando de teste fixo>"],
+ "pasta": "~/.local/state/fila", "destino": "vm-dev"}
+```
+
+O comando de teste é escrito pelo próprio Leonardo e nunca vem da fila. Uso: `python3 ~/fila/cliente_mac.py passo`
+(um passo por chamada; repetir até `concluido`). O resultado da VM é aplicado em
+`<pasta>/<id>-g<geração>-revisao`, nunca no repo de trabalho; promover para o repo é ação manual de Leonardo.
+
+## 6. Ativação (ordem, uma de cada vez)
+
+1. 0010 aplicada e conferida (3.1).
+2. Porta (3.2–3.4) e túnel da VM (3.5). Conferir `minhas_reservas` vazio pelo executor em modo manual.
+3. Executor na VM (4) com `systemctl --user enable --now fila-executor`.
+4. Cliente do Mac (5), em modo manual (`passo`).
+5. `FILA_CONTROLAR=true` só depois de validar o cliente MCP real (roteiro 8.3).
+6. `NOTIFICACOES_CANAL=webhook`, `NOTIFICACOES_URL` (https), `NOTIFICACOES_TOKEN` só depois da escolha do canal.
+   Serviço: `python -m assistente.notificacoes vigiar` com as URLs de banco do servidor e `FILA_TITULAR`.
+
+## 7. Reversão
+
+Nada é apagado; reverter é desligar.
+
+| Para desfazer | Faça | Efeito |
+|---|---|---|
+| Executor da VM | `systemctl --user disable --now fila-executor` | trabalho reservado vira incerto em 120 s; reconciliar ou liberar pelo titular |
+| Porta | `docker compose -f docker-compose.yml -f deploy/paperless/rede.yml -f compose.fila.yml stop porta-fila` e `PORTA_FILA_ATIVA=false` | nenhuma máquina alcança a fila |
+| Túnel | `systemctl --user disable --now tunel-fila-vm` (usuário `fila` no i7) | a VM perde o canal |
+| Controles MCP | `FILA_CONTROLAR=false` e reiniciar o servidor | as quatro ferramentas somem |
+| Avisos | parar `vigiar` ou esvaziar `NOTIFICACOES_CANAL` | linhas ficam pendentes no banco |
+| Tokens | tirar a máquina de `PORTA_FILA_MAQUINAS` e reiniciar a porta | token antigo recusado |
+| Migração 0010 | não há downgrade destrutivo (de propósito) | as tabelas ficam, sem uso |
+
+## 8. Roteiro do primeiro teste real (posterior; nada disto foi feito)
+
+Usar um plano de ensaio em cópia isolada do agente WhatsApp, sem dado real, com permissões
+`ler_repositorio, escrever_repositorio, executar_testes`.
+
+### 8.1 Canal e identidade
+1. Pela VM, chamar `estado` com token errado: `negado`/`token_invalido` na auditoria `porta_fila`.
+2. Com o token do Mac na VM (troca proposital): a reserva só passagem é recusada pelo papel.
+3. Derrubar o túnel por 3 minutos durante uma execução: trabalho fica `incerto`, o executor reconcilia ao voltar.
+
+### 8.2 Ponta a ponta P7
+1. Aprovar e enfileirar pelo conector (Ficha 24).
+2. Mac: `passo` até `na_vm`. VM: o serviço reserva, materializa e roda. Conferir em `~/trabalhos/fila-<id>-g<g>/repo`
+   que `git log -1` é a base e que `.env` é o fictício.
+3. Mac: `passo` até `concluido`. Conferir a pasta de revisão, as evidências (`volta-sha256`, `eventos-sha256`, teste)
+   e `consultar_entrega`.
+4. Repetir com o Mac desligado depois do envio: a VM termina e espera; ao religar, o Mac recebe.
+5. Reiniciar a VM no meio: o executor adota a reserva e segue.
+
+### 8.3 Controles remotos (cliente real)
+1. Duet/celular: `pausar_trabalho` durante a execução → a pausa vale no próximo ponto seguro e aparece a pendência.
+2. `responder_pendencia` com "retomar"; repetir a resposta: recusada.
+3. `cancelar_trabalho`: o cliente mostra o formulário com o texto completo; recusar e conferir que nada mudou;
+   confirmar e conferir histórico preservado. Cliente sem formulário: recusa orientando a pausar.
+
+### 8.4 Avisos
+1. Destino de teste escolhido por Leonardo; conferir chegada em até 60 s depois da entrega.
+2. Derrubar o destino: até 5 tentativas, depois `falhou`; o trabalho não muda.
+
+### 8.5 Métricas
+Gravar com `origem="medida"` as cinco entregas reais do piloto e a linha de base medida antes; o relatório só vale
+para aceite com as duas origens `medida` e a meta atingida.
+
+## 9. Limites conhecidos
+
+- O executor exige que o plano aprove exatamente leitura, edição e testes, porque o `retomada.py` concede os três;
+  plano só de leitura fica para o Mac.
+- `cancelar_trabalho` exige formulário (elicitação). Sem formulário, a ferramenta recusa e orienta a pausar.
+  Decisão de produto pendente para Leonardo.
+- Revisão independente e troca de provedor são simulações (P9); a Ficha 24 proíbe troca real.
+- A conferência de base Git usa só objetos SHA-1 (repositórios SHA-256 do Git não são suportados).

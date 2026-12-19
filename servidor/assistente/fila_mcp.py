@@ -19,7 +19,9 @@ from .modelos import PROJETO_FILA as PROJETO
 from .modelos import MOTIVO_SUBSTITUIDO, Auditoria, PlanoVersao, Trabalho, TrabalhoDecisao, TrabalhoEvento
 
 LEITURAS_FILA = {"consultar_fila", "consultar_entrega", "consultar_eventos", "consultar_pendencias"}
-ESCRITAS_FILA = {"enfileirar_plano"}
+# Controles do titular (controle_fila.py), desligados por padrão (FILA_CONTROLAR).
+CONTROLES_FILA = {"pausar_trabalho", "retomar_trabalho", "cancelar_trabalho", "responder_pendencia"}
+ESCRITAS_FILA = {"enfileirar_plano"} | CONTROLES_FILA
 FERRAMENTAS_FILA = LEITURAS_FILA | ESCRITAS_FILA
 LEITURA = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 Id = Annotated[int, Field(ge=1, le=2147483647, strict=True, description="ID do trabalho na fila.")]

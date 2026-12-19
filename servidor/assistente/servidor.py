@@ -217,6 +217,9 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
         if cfg.fila_enfileirar:
             from .enfileiramento import registrar_enfileiramento
             registrar_enfileiramento(app, bancos, titular)
+        if cfg.fila_controlar:
+            from .controle_fila import registrar_controles
+            registrar_controles(app, bancos, titular)
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
     #   RegistroChamadas → AcessoFila (opcional) → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e

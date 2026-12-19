@@ -829,7 +829,8 @@ def test_migracao_repete_sem_perder_dado_e_reaplica_grants_e_gatilhos(amb, pg_ur
         assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
     _alembic(pg_url, "upgrade", "head")  # reaproveita as tabelas e repete GRANTs e gatilhos
     with amb.dono.connect() as cx:
-        assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0009"
+        # A head passou a ser a 0010 (execução da fila, aditiva); a 0009 continua reaplicando GRANTs e gatilhos.
+        assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0010"
     assert amb.linhas(select(func.count(Trabalho.id))) == antes
     assert amb.fila.consultar_trabalho(j)["estado"] == "reservado"
     with pytest.raises(DBAPIError), amb.dono.begin() as cx:
@@ -1098,7 +1099,8 @@ def test_chave_do_executor_nao_bloqueia_a_resposta_do_titular(amb):
 
 def test_executor_nao_usa_o_espaco_de_chaves_do_contrato(amb):
     j, r = amb.reservado()
-    for chave in ("sistema/entrega", "sistema/falha", "sistema/decisao/1", "x/y"):
+    # passagem-g e pausa- são gravadas por transferir e aplicar_pausa: ocupadas antes, travariam a passagem e a pausa.
+    for chave in ("sistema/entrega", "sistema/falha", "sistema/decisao/1", "x/y", "passagem-g3", "pausa-5"):
         with pytest.raises(T.DadoInvalido):
             amb.fila.registrar_evento(j, 1, "exec-a", chave, "passo")
     assert amb.fila.eventos_desde(j) == []

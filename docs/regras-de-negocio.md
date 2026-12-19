@@ -1,10 +1,8 @@
 # Regras de negócio (fichas)
 
-> Cada ficha descreve um comportamento que o dono do assistente vê. Status:
-> **proposta** (escrita pela IA, falta o ok do Leonardo), **aprovada**, **substituída**.
-> Só o Leonardo muda o status para aprovada. Correção dele a uma decisão vira
-> ficha ou regra no mesmo momento. Ficha aprovada vira cenário de teste quando
-> o projeto tiver harness. Regra do vault: `40-regras/programacao/regra-de-negocio-escrita-antes-do-codigo`.
+> As fichas registram políticas do assistente conforme o [AGENTS.md](../AGENTS.md#regras-de-negócio).
+> Uma proposta só vale após aprovação de Leonardo. Fichas aprovadas orientam os testes.
+> Status possíveis são **proposta**, **aprovada** e **substituída**.
 
 ---
 
@@ -954,6 +952,16 @@ token da Nathalia deu 0 na busca e 404 no id direto); Ficha 1 colada no Projeto.
 
 1. Regras 1 a 6: aprovadas.
 2. O ChatGPT dela é Plus: tem o Developer Mode.
+
+### Exceção para teste (Leonardo, 2026-12-16)
+
+1. A instância do Leonardo também aceita o ChatGPT: os dois callbacks do ChatGPT entraram no `.env` dela. Muda a
+   regra 2 desta ficha e o "Não faz" ("não abre a instância dele para o ChatGPT").
+2. O ChatGPT da Nathalia ganha um segundo app, com a URL do Leonardo e o login Google **do Leonardo**. Ele vê tudo da
+   instância do Leonardo, não só o vault, e o que ler passa pela OpenAI.
+3. Para desfazer: `AUTH_REDIRECTS_PERMITIDOS=` vazio no `.env` dele, recriar `servidor` e `tailscale`, apagar o cliente
+   do ChatGPT no armazenamento OAuth da instância dele (tirar os callbacks não derruba o token já emitido) e apagar o
+   app no ChatGPT dela.
 
 ### Texto para o ChatGPT — status: aprovado (Leonardo, 2026-10-25, com "Nathalia" no lugar de "dona")
 

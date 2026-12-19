@@ -78,6 +78,8 @@ class Config(BaseSettings):
     controle_url: str = ""
     controle_token: str = ""
     fila_enfileirar: bool = False
+    # Pausar, retomar, cancelar e responder pendência pela MCP (controle_fila.py). Desligado por padrão.
+    fila_controlar: bool = False
     fila_titular: str = ""  # Conta autenticada autorizada na instância pessoal (Ficha 24).
 
     fuso: str = "America/Sao_Paulo"

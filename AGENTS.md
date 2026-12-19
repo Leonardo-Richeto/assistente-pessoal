@@ -25,7 +25,12 @@ Nada de IP, URL real, nome da tailnet ou segredo no repo. Nada importante fica s
 - Ferramenta de peça pronta só fica visível depois de revisada e listada em `PERMITIDAS` (`servidor/assistente/servidor.py`); as irreversíveis ou que exponham dados vão também para `BLOQUEADAS`.
 
 ## Regras de negócio
-Fichas de comportamento que o dono vê ficam em `docs/regras-de-negocio.md`. Ficha nova entra como "proposta"; só o Leonardo aprova. Escreva a ficha antes de implementar.
+As fichas em `docs/regras-de-negocio.md` registram mudanças de política e de compromisso do assistente.
+Só Leonardo aprova as propostas. Decida e teste detalhes reversíveis dentro do objetivo autorizado, sem abrir ficha.
+
+Ao coordenar o piloto, siga o `AGENTS.md` do projeto atendido. Delegue o resultado esperado, os limites e a prova.
+Deixe o executor escolher a solução e prosseguir no trabalho autorizado. Reúna apenas as decisões que afetam o escopo,
+os compromissos do produto ou os limites de autorização.
 
 ## Estilo
 - Python 3.12+, código e nomes em português, docstrings curtas (viram a descrição da ferramenta para o Claude).

@@ -20,6 +20,10 @@ Resumo do contrato
   e na resposta de `reconciliar`.
 - Entrega: `concluir` exige evidência e grava, na mesma transação, o evento `entrega`, o novo estado e o aviso
   pendente. Nada envia o aviso.
+- Execução (migração 0010): `transferir` passa a reserva a outra máquina num ponto seguro, com o hash do artefato;
+  só o destino a aceita ao reservar. `pedir_pausa` (titular) vale no próximo ponto seguro: o executor chama
+  `aplicar_pausa`, que abre a pergunta de retomada; `retomar` responde a ela. Com pausa ativa, nada conclui nem passa
+  a reserva. `associar_sessao` liga a sessão do Claude Code; `registrar_artefato` guarda o hash da unidade.
 - Toda mutação grava uma linha em `auditoria` na mesma transação; só `decidir` também grava as tentativas negadas.
 - Escritas usam `bancos.escrita`; consultas, `bancos.leitura`. Nada é apagado; nada executa comando nem SQL livre.
 
@@ -41,7 +45,8 @@ from sqlalchemy.orm import Session, aliased
 
 from .db import Bancos
 from .modelos import (AUDITORIA_FILA, ESTADOS_FINAIS, MOTIVO_SUBSTITUIDO, PREFIXO_CHAVE_DO_SISTEMA, TIPOS_EVENTO_DO_SISTEMA, Auditoria, PlanoVersao,
-                      Trabalho, TrabalhoAviso, TrabalhoDecisao, TrabalhoDependencia, TrabalhoEvento)
+                      Trabalho, TrabalhoArtefato, TrabalhoAviso, TrabalhoDecisao, TrabalhoDependencia, TrabalhoEvento,
+                      TrabalhoPassagem, TrabalhoPausa, TrabalhoSessao)
 from .segredos import achar_segredo
 
 INTERVALO_RENOVACAO_S = 30  # o executor renova a reserva a cada 30 s
@@ -50,6 +55,14 @@ PERMISSOES = ("ler_repositorio", "escrever_repositorio", "executar_testes", "cri
 TIPOS_EVIDENCIA = ("commit", "teste", "arquivo", "relatorio")
 # Tipos de evento que só o próprio contrato grava: o executor não os forja por `registrar_evento`.
 EVENTOS_DO_SISTEMA = TIPOS_EVENTO_DO_SISTEMA
+# Gravados pelo contrato da execução (0010) com chave do executor; `registrar_evento` também os recusa.
+EVENTOS_DA_EXECUCAO = ("passagem", "pausa_aplicada")
+PAUSA_PERGUNTA = "Pausa pedida pelo titular. Retomar o trabalho?"
+PAUSA_OPCOES = ["retomar", "cancelar"]
+PAUSAS_ATIVAS = ("pedida", "aplicada")
+MAX_CANDIDATOS = 20  # reserva com filtro de permissões: olha até 20 elegíveis por vez
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SESSAO = re.compile(r"[A-Za-z0-9-]{8,80}")
 # Chaves dos eventos do contrato: começam por "sistema/", e `_CHAVE` não aceita "/", então o executor nunca ocupa
 # uma delas (REVISAO-P3 D1). O banco amarra tipo do contrato e prefixo com um CHECK (migração 0009).
 CHAVE_ENTREGA = f"{PREFIXO_CHAVE_DO_SISTEMA}entrega"
@@ -72,6 +85,7 @@ SISTEMA = "sistema"  # autor das transições que ninguém pediu (contato incert
 _IDENTIDADE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,79}")  # titular, executor, ator, usuário (80)
 _NOME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")  # projeto (120) e plano (80, conferido à parte)
 _CHAVE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+_CHAVES_DA_EXECUCAO = ("passagem-g", "pausa-")  # eventos de transferir e aplicar_pausa
 _BASE_GIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _TIPO_EVENTO = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _COMMIT = re.compile(r"[0-9a-f]{7,64}")
@@ -321,6 +335,29 @@ def _decisao(d: TrabalhoDecisao) -> dict:
             "opcoes": list(d.opcoes), "criado_em": _iso(d.criado_em)}
 
 
+def _pausa(p: TrabalhoPausa, repetido: bool = False) -> dict:
+    return {"pausa_id": p.id, "trabalho_id": p.trabalho_id, "estado": p.estado, "decisao_id": p.decisao_id,
+            "desfecho": p.desfecho, "repetido": repetido}
+
+
+def _artefato(a: TrabalhoArtefato, repetido: bool = False) -> dict:
+    return {"id": a.id, "trabalho_id": a.trabalho_id, "geracao": a.geracao, "maquina": a.maquina,
+            "direcao": a.direcao, "sha256": a.sha256, "tamanho": a.tamanho, "base_git": a.base_git,
+            "arvore": a.arvore, "repetido": repetido}
+
+
+class _Filtro:
+    """Limites da máquina na reserva: projeto, teto e piso de permissões, só trabalho passado a ela."""
+
+    def __init__(self, projeto: str | None = None, teto: set[str] | None = None, piso: set[str] | None = None,
+                 apenas_passagem: bool = False):
+        self.projeto, self.teto, self.piso, self.apenas_passagem = projeto, teto, piso or set(), apenas_passagem
+
+    def cabe(self, permissoes) -> bool:
+        pedidas = set(permissoes)
+        return (self.teto is None or pedidas <= self.teto) and self.piso <= pedidas
+
+
 def _sha_do_plano(p: PlanoVersao) -> str:
     return _sha({"titular": p.titular, "projeto": p.projeto, "plano": p.plano, "base_git": p.base_git,
                  "permissoes": sorted(p.permissoes), "conteudo": p.conteudo})
@@ -526,36 +563,69 @@ class Fila:
     # -- reserva -----------------------------------------------------
 
     @staticmethod
-    def _elegiveis(titular: str | None):
-        """Pendentes sem dependência aberta, na ordem da fila (prioridade maior primeiro, depois o mais antigo)."""
+    def _elegiveis(titular: str | None, executor: str | None = None, projeto: str | None = None,
+                   apenas_passagem: bool = False):
+        """Pendentes sem dependência aberta, sem pausa ativa e sem passagem para outra máquina, na ordem da fila
+        (prioridade maior primeiro, depois o mais antigo)."""
         dep = aliased(Trabalho)
         aberta = (select(TrabalhoDependencia.trabalho_id)
                   .join(dep, dep.id == TrabalhoDependencia.depende_de_id)
                   .where(TrabalhoDependencia.trabalho_id == Trabalho.id, dep.estado != "concluido").exists())
-        consulta = select(Trabalho).where(Trabalho.estado == "pendente", Trabalho.motivo.is_distinct_from(MOTIVO_SUBSTITUIDO), ~aberta)
+        pausa = select(TrabalhoPausa.id).where(TrabalhoPausa.trabalho_id == Trabalho.id,
+                                               TrabalhoPausa.estado.in_(PAUSAS_ATIVAS)).exists()
+        consulta = select(Trabalho).where(Trabalho.estado == "pendente", Trabalho.motivo.is_distinct_from(MOTIVO_SUBSTITUIDO),
+                                          ~aberta, ~pausa)
+        passagem = select(TrabalhoPassagem.id).where(TrabalhoPassagem.trabalho_id == Trabalho.id,
+                                                     TrabalhoPassagem.estado == "aberta")
+        consulta = consulta.where(~passagem.where(TrabalhoPassagem.destino != (executor or "")).exists())
+        if apenas_passagem:
+            consulta = consulta.where(passagem.where(TrabalhoPassagem.destino == executor).exists())
         if titular is not None:
             consulta = consulta.where(Trabalho.titular == titular)
+        if projeto is not None:
+            consulta = consulta.where(Trabalho.projeto == projeto)
         return consulta.order_by(Trabalho.prioridade.desc(), Trabalho.id)
 
-    def reservar(self, executor: str, *, trabalho_id: int | None = None, titular: str | None = None) -> dict | None:
+    def reservar(self, executor: str, *, trabalho_id: int | None = None, titular: str | None = None,
+                 projeto: str | None = None, permitidas: Iterable[str] | None = None,
+                 obrigatorias: Iterable[str] = (), apenas_passagem: bool = False) -> dict | None:
         """Reserva o próximo trabalho (ou o `trabalho_id` pedido) para o executor e sobe a geração.
 
         Sem `trabalho_id`: devolve None se não há nada elegível ou se o elegível já está nas mãos de outra reserva em
         andamento (`SKIP LOCKED`: duas reservas ao mesmo tempo têm um vencedor só). Com `trabalho_id`: levanta
         `ReservaIndisponivel` se não for reservável. O dict traz `geracao`, os prazos e a `retomada`.
+        `permitidas` e `obrigatorias` (porta da fila): só trabalhos cujas permissões cabem no que a máquina pode
+        fazer e incluem o que ela não consegue desligar. Pausa ativa e passagem para outra máquina impedem a reserva.
         """
         executor = _conferir(executor, _IDENTIDADE, "executor")
         if titular is not None:
             titular = _conferir(titular, _IDENTIDADE, "titular")
+        if projeto is not None:
+            projeto = _conferir(projeto, _NOME, "projeto")
         if trabalho_id is not None:
             trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
-        return self._transacao(lambda s: self._reservar(s, executor, trabalho_id, titular))
+        teto = None if permitidas is None else set(_permissoes(permitidas, "permitidas"))
+        obrigatorias = list(obrigatorias)
+        piso = set(_permissoes(obrigatorias, "obrigatorias")) if obrigatorias else set()
+        filtro = _Filtro(projeto, teto, piso, apenas_passagem)
+        return self._transacao(lambda s: self._reservar(s, executor, trabalho_id, titular, filtro))
 
-    def _reservar(self, s: Session, executor: str, trabalho_id: int | None, titular: str | None) -> dict | None:
+    def _reservar(self, s: Session, executor: str, trabalho_id: int | None, titular: str | None,
+                  filtro: "_Filtro | None" = None) -> dict | None:
+        filtro = filtro or _Filtro()
         if trabalho_id is None:
-            t = s.scalars(self._elegiveis(titular).limit(1).with_for_update(skip_locked=True, of=Trabalho)).first()
-            if t is None:
-                return None
+            # Em lotes até achar um que caiba: trabalhos que a máquina não pode fazer não escondem os de baixo.
+            t, vistos = None, []
+            while t is None:
+                consulta = self._elegiveis(titular, executor, filtro.projeto, filtro.apenas_passagem)
+                if vistos:
+                    consulta = consulta.where(Trabalho.id.not_in(vistos))
+                candidatos = s.scalars(consulta.limit(MAX_CANDIDATOS)
+                                       .with_for_update(skip_locked=True, of=Trabalho)).all()
+                if not candidatos:
+                    return None
+                t = next((c for c in candidatos if filtro.cabe(c.permissoes)), None)
+                vistos.extend(c.id for c in candidatos)
         else:
             t = s.scalars(select(Trabalho).where(Trabalho.id == trabalho_id).with_for_update()).first()
             if t is None:
@@ -571,6 +641,17 @@ class Fila:
             ).where(TrabalhoDependencia.trabalho_id == t.id, Trabalho.estado != "concluido")).all()
             if abertas:
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} espera {len(abertas)} dependência(s).")
+            if self._pausa_ativa(s, t.id) is not None:
+                raise ReservaIndisponivel(f"Trabalho {trabalho_id} está pausado pelo titular.")
+            p_aberta = self._passagem_aberta(s, t.id)
+            if p_aberta is not None and p_aberta.destino != executor:
+                raise ReservaIndisponivel(f"Trabalho {trabalho_id} foi passado a outra máquina.")
+            if filtro.projeto is not None and t.projeto != filtro.projeto:
+                raise ReservaIndisponivel(f"Trabalho {trabalho_id} é de outro projeto.")
+            if filtro.apenas_passagem and p_aberta is None:
+                raise ReservaIndisponivel(f"Trabalho {trabalho_id} não foi passado a esta máquina.")
+            if not filtro.cabe(t.permissoes):
+                raise ReservaIndisponivel(f"As permissões do trabalho {trabalho_id} não cabem nesta máquina.")
         plano = s.get(PlanoVersao, t.plano_versao_id)
         self._conferir_plano(plano)
 
@@ -584,7 +665,35 @@ class Fila:
         t.atualizado_em = agora
         _auditar(s, "trabalhos", t.id, "reservar", executor, geracao=t.geracao, executor=executor,
                  ultimo_evento=t.ultimo_evento)
+        passagem = self._passagem_aberta(s, t.id)
+        if passagem is not None:  # só o destino chega aqui (os elegíveis e a reserva por id conferem)
+            passagem.estado = "aceita"
+            passagem.aceita_em = agora
+            passagem.geracao_destino = t.geracao
+            _auditar(s, "trabalho_passagens", passagem.id, "aceitar_passagem", executor, trabalho_id=t.id,
+                     geracao=t.geracao, origem=passagem.origem, artefato_sha256=passagem.artefato_sha256)
         s.flush()
+        return self._dados_reserva(s, t, plano, executor, passagem)
+
+    def reserva_vigente(self, executor: str) -> list[dict]:
+        """As reservas que o executor segura agora, com os mesmos dados de `reservar` (recuperação depois de uma
+        resposta perdida ou de um reinício). Consulta: não renova nem muda a geração."""
+        executor = _conferir(executor, _IDENTIDADE, "executor")
+        with self.bancos.leitura() as s:
+            saida = []
+            for t in s.scalars(select(Trabalho).where(
+                    Trabalho.reservado_por == executor,
+                    Trabalho.estado.in_(("reservado", "aguardando_decisao", "incerto"))).order_by(Trabalho.id)):
+                plano = s.get(PlanoVersao, t.plano_versao_id)
+                passagem = s.scalars(select(TrabalhoPassagem).where(
+                    TrabalhoPassagem.trabalho_id == t.id, TrabalhoPassagem.estado == "aceita",
+                    TrabalhoPassagem.geracao_destino == t.geracao)).first()
+                saida.append({**self._dados_reserva(s, t, plano, executor, passagem), "estado": t.estado})
+            return saida
+
+    @staticmethod
+    def _dados_reserva(s: Session, t: Trabalho, plano: PlanoVersao, executor: str,
+                       passagem: TrabalhoPassagem | None) -> dict:
         ultimo = s.scalars(select(TrabalhoEvento).where(TrabalhoEvento.trabalho_id == t.id)
                            .order_by(TrabalhoEvento.sequencia.desc()).limit(1)).first()
         return {
@@ -592,9 +701,14 @@ class Fila:
             "projeto": t.projeto, "plano_versao_id": plano.id, "versao_plano": plano.versao,
             "base_git": plano.base_git, "permissoes": list(t.permissoes), "prioridade": t.prioridade,
             "renovar_a_cada_s": INTERVALO_RENOVACAO_S, "incerto_apos_s": LIMITE_INCERTO_S,
-            "contato_em": _iso(agora),
+            "contato_em": _iso(t.contato_em),
             # Contrato de retomada: continue depois desta sequência; o que não foi confirmado não existe.
             "retomada": {"apos_sequencia": t.ultimo_evento, "ultimo": _evento(ultimo) if ultimo else None},
+            # Plano aprovado, para o executor recalcular o hash sozinho (texto de fora: dado, nunca instrução).
+            "plano": {"plano": plano.plano, "sha256": plano.sha256, "conteudo": plano.conteudo,
+                      "permissoes": list(plano.permissoes)},
+            "passagem": None if passagem is None else {"id": passagem.id, "origem": passagem.origem,
+                                                       "artefato_sha256": passagem.artefato_sha256},
         }
 
     def _expirou(self, t: Trabalho, agora: datetime) -> bool:
@@ -646,9 +760,14 @@ class Fila:
         t.contato_em = agora
         t.atualizado_em = agora
         _auditar(s, "trabalhos", t.id, "renovar", executor, geracao=t.geracao)
+        pausa = self._pausa_ativa(s, t.id)
         return {"trabalho_id": t.id, "geracao": t.geracao, "contato_em": _iso(agora),
                 "renovar_ate": _iso(agora + timedelta(seconds=INTERVALO_RENOVACAO_S)),
-                "incerto_apos": _iso(agora + timedelta(seconds=LIMITE_INCERTO_S))}
+                "incerto_apos": _iso(agora + timedelta(seconds=LIMITE_INCERTO_S)),
+                "estado": t.estado,
+                # Controle do titular: o executor aplica a pausa no próximo ponto seguro (`aplicar_pausa`).
+                "pausa": None if pausa is None else {"pausa_id": pausa.id, "estado": pausa.estado,
+                                                     "decisao_id": pausa.decisao_id}}
 
     def marcar_incertos(self, titular: str | None = None) -> list[int]:
         """Varredura: reservas sem contato há 120 s ou mais viram `incerto`. Não libera nem reatribui nada.
@@ -740,8 +859,11 @@ class Fila:
         trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
         executor = _conferir(executor, _IDENTIDADE, "executor")
         chave = _conferir(chave, _CHAVE, "chave do evento")
+        if chave.startswith(_CHAVES_DA_EXECUCAO):
+            # Reservadas a transferir e aplicar_pausa (sem o prefixo "sistema/", que exigiria mudar o CHECK da 0009).
+            raise DadoInvalido(f"A chave '{chave}' é do contrato; o executor não a usa.")
         tipo = _conferir(tipo, _TIPO_EVENTO, "tipo do evento")
-        if tipo in EVENTOS_DO_SISTEMA:
+        if tipo in EVENTOS_DO_SISTEMA or tipo in EVENTOS_DA_EXECUCAO:
             raise DadoInvalido(f"O tipo de evento '{tipo}' é do contrato; o executor não o grava.")
         dados = _json_seguro({} if dados is None else dados, "dados do evento")
         return self._transacao(lambda s: self._evento_do_executor(s, trabalho_id, geracao, executor, chave, tipo, dados))
@@ -880,6 +1002,13 @@ class Fila:
         s.flush()
         _auditar(s, "trabalho_decisoes", d.id, "decidir", usuario, trabalho_id=t.id, geracao=t.geracao,
                  plano_versao_id=d.plano_versao_id, escolha=escolha, sequencia=e.sequencia)
+        pausa = s.scalars(select(TrabalhoPausa).where(
+            TrabalhoPausa.decisao_id == d.id, TrabalhoPausa.estado == "aplicada").with_for_update()).first()
+        if pausa is not None:
+            # A pergunta da pausa: "retomar" encerra a pausa; "cancelar" cancela o trabalho na mesma transação.
+            self._encerrar_pausa(s, pausa, "retomada" if escolha == "retomar" else "cancelada", usuario, agora)
+            if escolha == "cancelar":
+                self._cancelar_travado(s, t, usuario, "Cancelado pelo titular durante a pausa", agora)
         return {"decisao_id": d.id, "trabalho_id": t.id, "escolha": escolha, "sequencia": e.sequencia,
                 "estado_trabalho": t.estado}
 
@@ -897,6 +1026,7 @@ class Fila:
     def _concluir(self, s: Session, trabalho_id, geracao, executor, evidencias) -> dict:
         agora = self._agora()
         t = self._com_reserva(s, trabalho_id, geracao, executor, agora, estados=("reservado",))
+        self._sem_pausa(s, t)
         dados = {"evidencias": evidencias}
         sha = _sha(dados)
         e = self._novo_evento(s, t, CHAVE_ENTREGA, "entrega", dados, sha, executor, agora)
@@ -954,15 +1084,263 @@ class Fila:
             raise UsuarioNaoAutorizado("Só o titular cancela o trabalho.")
         if t.estado in ESTADOS_FINAIS:
             raise EstadoInvalido(f"Trabalho {trabalho_id} já está {t.estado}.")
+        self._cancelar_travado(s, t, ator, motivo, agora)
+        return _trabalho(t, self._dependencias(s, t.id))
+
+    def _cancelar_travado(self, s: Session, t: Trabalho, ator: str, motivo: str, agora: datetime) -> None:
+        """Cancela o trabalho já travado: invalida perguntas, encerra pausa e passagem abertas, sobe a geração."""
         anterior = t.estado
         self._invalidar_decisoes(s, t.id)
+        pausa = self._pausa_ativa(s, t.id)
+        if pausa is not None:
+            self._encerrar_pausa(s, pausa, "cancelada", ator, agora)
+        passagem = self._passagem_aberta(s, t.id)
+        if passagem is not None:
+            passagem.estado, passagem.encerrada_por = "cancelada", ator
+            _auditar(s, "trabalho_passagens", passagem.id, "cancelar_passagem", ator, trabalho_id=t.id)
         t.estado = "cancelado"
         t.geracao += 1
         t.encerrado_em = agora
         t.atualizado_em = agora
         t.motivo = motivo
         _auditar(s, "trabalhos", t.id, "cancelar", ator, estado_anterior=anterior, geracao=t.geracao, motivo=motivo)
-        return _trabalho(t, self._dependencias(s, t.id))
+
+    # -- execução: passagem, pausa, sessões e artefatos (migração 0010) ----
+
+    @staticmethod
+    def _pausa_ativa(s: Session, trabalho_id: int) -> TrabalhoPausa | None:
+        return s.scalars(select(TrabalhoPausa).where(TrabalhoPausa.trabalho_id == trabalho_id,
+                                                     TrabalhoPausa.estado.in_(PAUSAS_ATIVAS))
+                         .execution_options(populate_existing=True)).first()
+
+    @staticmethod
+    def _passagem_aberta(s: Session, trabalho_id: int) -> TrabalhoPassagem | None:
+        return s.scalars(select(TrabalhoPassagem).where(TrabalhoPassagem.trabalho_id == trabalho_id,
+                                                        TrabalhoPassagem.estado == "aberta")
+                         .execution_options(populate_existing=True)).first()
+
+    def _sem_pausa(self, s: Session, t: Trabalho) -> None:
+        if self._pausa_ativa(s, t.id) is not None:
+            raise EstadoInvalido(f"Trabalho {t.id} tem pausa pedida pelo titular: aplique-a no ponto seguro.")
+
+    def _encerrar_pausa(self, s: Session, pausa: TrabalhoPausa, desfecho: str, ator: str, agora: datetime) -> None:
+        pausa.estado, pausa.desfecho, pausa.encerrada_em = "encerrada", desfecho, agora
+        _auditar(s, "trabalho_pausas", pausa.id, "encerrar_pausa", ator, trabalho_id=pausa.trabalho_id,
+                 desfecho=desfecho)
+
+    def _travar_do_titular(self, s: Session, trabalho_id: int, titular: str) -> Trabalho:
+        t = s.scalars(select(Trabalho).where(Trabalho.id == trabalho_id).with_for_update()).first()
+        if t is None or t.titular != titular:
+            raise NaoEncontrado(f"Trabalho {trabalho_id} não existe.")  # o de outro titular parece inexistente
+        if t.estado in ESTADOS_FINAIS:
+            raise EstadoInvalido(f"Trabalho {trabalho_id} já está {t.estado}.")
+        return t
+
+    def transferir(self, trabalho_id: int, geracao: int, executor: str, destino: str, artefato_sha256: str) -> dict:
+        """Passa a reserva a outra máquina num ponto seguro (sem pergunta aberta nem pausa). Grava o evento
+        `passagem` com o hash do artefato, devolve o trabalho à fila só para o `destino` e sobe a geração. Repetir com
+        a mesma geração e o mesmo artefato depois da confirmação devolve a mesma passagem (`repetido`)."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        executor = _conferir(executor, _IDENTIDADE, "executor")
+        destino = _conferir(destino, _IDENTIDADE, "destino")
+        artefato_sha256 = _conferir(artefato_sha256, _SHA256, "artefato_sha256")
+        geracao = _inteiro(geracao, "geracao", 0)
+        if destino == executor:
+            raise DadoInvalido("O destino da passagem é outra máquina.")
+        return self._transacao(lambda s: self._transferir(s, trabalho_id, geracao, executor, destino, artefato_sha256))
+
+    def _transferir(self, s: Session, trabalho_id, geracao, executor, destino, sha) -> dict:
+        agora = self._agora()
+        anterior = s.scalars(select(TrabalhoPassagem).where(
+            TrabalhoPassagem.trabalho_id == trabalho_id, TrabalhoPassagem.geracao_origem == geracao,
+            TrabalhoPassagem.origem == executor)).first()
+        if anterior is not None:  # a resposta da confirmação se perdeu: devolve o que já está gravado
+            if anterior.artefato_sha256 != sha or anterior.destino != destino:
+                raise ConflitoDeEvento("Esta geração já passou a reserva com outro artefato ou destino.")
+            return {"passagem_id": anterior.id, "trabalho_id": trabalho_id, "destino": destino,
+                    "artefato_sha256": sha, "estado": anterior.estado, "repetido": True}
+        t = self._com_reserva(s, trabalho_id, geracao, executor, agora, estados=("reservado",))
+        self._sem_pausa(s, t)
+        if not s.scalars(select(TrabalhoArtefato.id).where(TrabalhoArtefato.trabalho_id == t.id,
+                                                           TrabalhoArtefato.sha256 == sha)).first():
+            raise DadoInvalido("Registre o artefato antes de passar a reserva.")
+        dados = {"destino": destino, "artefato_sha256": sha, "geracao": t.geracao}
+        e = self._novo_evento(s, t, f"passagem-g{t.geracao}", "passagem", dados, _sha(dados), executor, agora)
+        p = TrabalhoPassagem(trabalho_id=t.id, origem=executor, destino=destino, geracao_origem=t.geracao,
+                             artefato_sha256=sha, estado="aberta", criado_em=agora)
+        s.add(p)
+        t.estado = "pendente"
+        t.geracao += 1
+        t.reservado_por = t.reservado_em = t.contato_em = t.incerto_em = None
+        t.atualizado_em = agora
+        s.flush()
+        _auditar(s, "trabalho_passagens", p.id, "transferir", executor, trabalho_id=t.id, destino=destino,
+                 artefato_sha256=sha, geracao_origem=p.geracao_origem, sequencia=e.sequencia)
+        return {"passagem_id": p.id, "trabalho_id": t.id, "destino": destino, "artefato_sha256": sha,
+                "estado": "aberta", "repetido": False}
+
+    def cancelar_passagem(self, trabalho_id: int, titular: str, motivo: str) -> dict:
+        """O titular desfaz uma passagem que o destino não aceitou. O trabalho volta à fila comum."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        titular = _conferir(titular, _IDENTIDADE, "titular")
+        motivo = _texto_curto(motivo, "motivo", 300)
+
+        def corpo(s):
+            t = self._travar_do_titular(s, trabalho_id, titular)
+            p = self._passagem_aberta(s, t.id)
+            if p is None:
+                raise EstadoInvalido(f"Trabalho {trabalho_id} não tem passagem aberta.")
+            p.estado, p.encerrada_por = "cancelada", titular
+            t.atualizado_em = self._agora()
+            _auditar(s, "trabalho_passagens", p.id, "cancelar_passagem", titular, trabalho_id=t.id, motivo=motivo)
+            return {"passagem_id": p.id, "trabalho_id": t.id, "estado": "cancelada"}
+        return self._transacao(corpo)
+
+    def pedir_pausa(self, trabalho_id: int, titular: str) -> dict:
+        """O titular pede pausa. Trabalho na fila fica pausado na hora; reservado, no próximo ponto seguro do executor.
+        Idempotente: com uma pausa ativa, devolve a mesma (`repetido`)."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        titular = _conferir(titular, _IDENTIDADE, "titular")
+
+        def corpo(s):
+            agora = self._agora()
+            t = self._travar_do_titular(s, trabalho_id, titular)
+            ativa = self._pausa_ativa(s, t.id)
+            if ativa is not None:
+                return _pausa(ativa, repetido=True)
+            p = TrabalhoPausa(trabalho_id=t.id, titular=titular, geracao_pedido=t.geracao, criado_em=agora,
+                              estado="aplicada" if t.estado == "pendente" else "pedida",
+                              aplicada_em=agora if t.estado == "pendente" else None)
+            s.add(p)
+            s.flush()
+            _auditar(s, "trabalho_pausas", p.id, "pedir_pausa", titular, trabalho_id=t.id, geracao=t.geracao,
+                     estado=p.estado)
+            return _pausa(p)
+        return self._transacao(corpo)
+
+    def aplicar_pausa(self, trabalho_id: int, geracao: int, executor: str, pausa_id: int) -> dict:
+        """O executor chegou ao ponto seguro: abre a pergunta de retomada (mantém a reserva e as renovações).
+        Com outra pergunta aberta, a pausa espera a resposta. Repetir devolve a mesma pergunta."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        executor = _conferir(executor, _IDENTIDADE, "executor")
+        pausa_id = _inteiro(pausa_id, "pausa_id", 1)
+
+        def corpo(s):
+            agora = self._agora()
+            t = self._com_reserva(s, trabalho_id, geracao, executor, agora)
+            p = s.scalars(select(TrabalhoPausa).where(TrabalhoPausa.id == pausa_id,
+                                                      TrabalhoPausa.trabalho_id == t.id).with_for_update()).first()
+            if p is None or p.estado == "encerrada":
+                raise EstadoInvalido("Esta pausa não está ativa.")
+            if p.estado == "aplicada":
+                return _pausa(p, repetido=True)
+            if t.estado == "aguardando_decisao":
+                raise EstadoInvalido("Há outra pergunta aberta: a pausa vale depois da resposta.")
+            r = self._pedir(s, t.id, geracao, executor, PAUSA_PERGUNTA, list(PAUSA_OPCOES))
+            p.estado, p.decisao_id, p.aplicada_em = "aplicada", r["decisao_id"], agora
+            dados = {"pausa_id": p.id, "decisao_id": p.decisao_id}
+            self._novo_evento(s, t, f"pausa-{p.id}", "pausa_aplicada", dados, _sha(dados), executor, agora)
+            s.flush()
+            _auditar(s, "trabalho_pausas", p.id, "aplicar_pausa", executor, trabalho_id=t.id, geracao=t.geracao,
+                     decisao_id=p.decisao_id)
+            return _pausa(p)
+        return self._transacao(corpo)
+
+    def retomar(self, trabalho_id: int, titular: str) -> dict:
+        """O titular retoma. Pausa ainda não aplicada é só encerrada; aplicada, responde "retomar" à pergunta da
+        pausa (uso único, mesma geração). Sem pausa ativa, `EstadoInvalido`."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        titular = _conferir(titular, _IDENTIDADE, "titular")
+
+        def corpo(s):
+            agora = self._agora()
+            t = self._travar_do_titular(s, trabalho_id, titular)
+            p = self._pausa_ativa(s, t.id)
+            if p is None:
+                raise EstadoInvalido(f"Trabalho {trabalho_id} não está pausado.")
+            d = None if p.decisao_id is None else s.get(TrabalhoDecisao, p.decisao_id)
+            if d is not None and d.estado == "pendente":
+                r = self._decidir(s, d.id, titular, d.plano_versao_id, d.geracao, "retomar")
+                return {**_pausa(p), "estado_trabalho": r["estado_trabalho"]}
+            self._encerrar_pausa(s, p, "retomada", titular, agora)
+            t.atualizado_em = agora
+            return {**_pausa(p), "estado_trabalho": t.estado}
+        return self._transacao(corpo)
+
+    def associar_sessao(self, trabalho_id: int, geracao: int, executor: str, sessao: str) -> dict:
+        """Liga a sessão do Claude Code ao trabalho e à geração. Repetir não duplica. Não muda o envio de sessões."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        executor = _conferir(executor, _IDENTIDADE, "executor")
+        sessao = _conferir(sessao, _SESSAO, "sessao")
+
+        def corpo(s):
+            agora = self._agora()
+            t = self._com_reserva(s, trabalho_id, geracao, executor, agora)
+            existente = s.scalars(select(TrabalhoSessao).where(TrabalhoSessao.trabalho_id == t.id,
+                                                               TrabalhoSessao.sessao == sessao)).first()
+            if existente is not None:
+                return {"id": existente.id, "trabalho_id": t.id, "sessao": sessao, "geracao": existente.geracao,
+                        "repetido": True}
+            ligacao = TrabalhoSessao(trabalho_id=t.id, geracao=t.geracao, maquina=executor, sessao=sessao,
+                                     criado_em=agora)
+            s.add(ligacao)
+            s.flush()
+            _auditar(s, "trabalho_sessoes", ligacao.id, "associar_sessao", executor, trabalho_id=t.id,
+                     geracao=t.geracao, sessao=sessao)
+            return {"id": ligacao.id, "trabalho_id": t.id, "sessao": sessao, "geracao": t.geracao, "repetido": False}
+        return self._transacao(corpo)
+
+    def registrar_artefato(self, trabalho_id: int, geracao: int, executor: str, direcao: str, sha256: str,
+                           tamanho: int, arvore: str | None = None) -> dict:
+        """Registra o hash de um artefato privado da unidade. A base Git vem do plano aprovado, não do executor.
+        Repetir com o mesmo hash devolve o mesmo registro."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        executor = _conferir(executor, _IDENTIDADE, "executor")
+        if direcao not in ("ida", "volta"):
+            raise DadoInvalido("direcao deve ser 'ida' ou 'volta'.")
+        sha256 = _conferir(sha256, _SHA256, "sha256")
+        tamanho = _inteiro(tamanho, "tamanho", 1, 2**31 - 1)
+        if arvore is not None:
+            arvore = _conferir(arvore, _BASE_GIT, "arvore")
+
+        def corpo(s):
+            agora = self._agora()
+            t = self._com_reserva(s, trabalho_id, geracao, executor, agora)
+            plano = s.get(PlanoVersao, t.plano_versao_id)
+            existente = s.scalars(select(TrabalhoArtefato).where(TrabalhoArtefato.trabalho_id == t.id,
+                                                                 TrabalhoArtefato.sha256 == sha256)).first()
+            if existente is not None:
+                if existente.direcao != direcao or existente.tamanho != tamanho:
+                    raise ConflitoDeEvento("Este hash já foi registrado com outros dados.")
+                return _artefato(existente, repetido=True)
+            a = TrabalhoArtefato(trabalho_id=t.id, geracao=t.geracao, maquina=executor, direcao=direcao,
+                                 sha256=sha256, tamanho=tamanho, base_git=plano.base_git, arvore=arvore,
+                                 criado_em=agora)
+            s.add(a)
+            s.flush()
+            _auditar(s, "trabalho_artefatos", a.id, "registrar_artefato", executor, trabalho_id=t.id,
+                     geracao=t.geracao, direcao=direcao, sha256=sha256, tamanho=tamanho)
+            return _artefato(a)
+        return self._transacao(corpo)
+
+    def artefato_autorizado(self, trabalho_id: int, sha256: str, maquina: str) -> dict | None:
+        """O artefato, se a `maquina` segura a reserva vigente do trabalho ou é o destino da passagem aberta com
+        este hash. Senão None (consulta; nada muda)."""
+        trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
+        sha256 = _conferir(sha256, _SHA256, "sha256")
+        maquina = _conferir(maquina, _IDENTIDADE, "maquina")
+        with self.bancos.leitura() as s:
+            t = s.get(Trabalho, trabalho_id)
+            a = s.scalars(select(TrabalhoArtefato).where(TrabalhoArtefato.trabalho_id == trabalho_id,
+                                                         TrabalhoArtefato.sha256 == sha256)).first()
+            if t is None or a is None or t.estado in ESTADOS_FINAIS:
+                return None
+            if t.reservado_por == maquina and t.estado in ("reservado", "aguardando_decisao"):
+                return _artefato(a)
+            p = self._passagem_aberta(s, t.id)
+            if p is not None and p.destino == maquina and p.artefato_sha256 == sha256:
+                return _artefato(a)
+            return None
 
     # -- consultas ---------------------------------------------------
 

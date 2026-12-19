@@ -408,6 +408,18 @@ hábitos marcar (3 a 5).
 - [x] [Enfileiramento MCP](P3.md#enfileiramento-pelo-mcp) com confirmação interativa, controle de versão e permissões.
 - [x] Validar a confirmação no Claude Code do Mac em ambiente de teste, incluindo recusa, aceite e repetição.
 - [ ] Validar separadamente o cliente móvel antes de liberar a escrita por ele.
+- [x] P7 em código — porta da fila (canal por máquina, ações tipadas), executor da VM sobre o `retomada.py`, cliente
+  do Mac e unidade verificável, com prova de ponta a ponta simulada (CLI substituta, quedas e reinício). Migração
+  0010 aditiva. [Instalação e reversão](docs/fila-execucao.md). Nada ativado (noite de 18/12/2026).
+- [ ] P7 real — rodar o roteiro 8.1–8.2 de `docs/fila-execucao.md` no i7, na VM e no Mac (depois da 0010 aplicada).
+- [x] Controles remotos pelo MCP em código (`FILA_CONTROLAR`, desligado): pausa, retomada, cancelamento com
+  formulário e resposta de uso único, testados com `fastmcp.Client` nos dois protocolos e cliente sem formulário.
+- [ ] Controles remotos no cliente real (Duet/celular) — roteiro 8.3. Decidir: sem formulário, cancelar recusa.
+- [x] P8 em código — caixa de saída, regras, retry limitado, deduplicação, webhook; testado com destino falso.
+- [ ] P8 ativo — Leonardo escolhe o canal; roteiro 8.4.
+- [x] P9 simulado — revisão independente seletiva, cota e troca de provedor com autorização (sem troca real).
+- [x] P10 em código — métricas de cinco entregas contra a linha de base, validadas só com dados sintéticos.
+- [ ] P10 real — medir a linha de base e as cinco entregas reais (`origem="medida"`).
 
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.

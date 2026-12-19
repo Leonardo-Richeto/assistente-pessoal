@@ -69,18 +69,19 @@ class Confirmacoes:
     def __init__(self):
         self.pendentes: dict[str, tuple[str, float, int]] = {}
 
-    async def pedir(self, ctx, pedido):
+    async def pedir(self, ctx, pedido, paginas=None):
+        """`pedido` precisa de `assinatura`; `paginas` padrão: o formulário do enfileiramento."""
         recursos = ctx.session.client_capabilities
         if not recursos or recursos.elicitation is None:
             raise RecusaFila("sem_formulario", "O cliente não oferece o formulário de aprovação MCP.")
-        paginas = formularios(pedido)
+        paginas = paginas or formularios(pedido)
         if ctx.request_context.protocol_version in MODERN_PROTOCOL_VERSIONS:
             return self._proxima(ctx, pedido, paginas)
         try:
             with anyio.fail_after(PRAZO):
                 for mensagem, modelo in paginas:
                     resposta = await ctx.elicit(mensagem, modelo)
-                    campo = "aprovar" if modelo is Aceite else "continuar"
+                    campo = next(iter(modelo.model_fields))
                     if resposta.action != "accept" or getattr(resposta.data, campo) is not True:
                         raise RecusaFila("sem_aceite", "Pedido não aprovado. Nada foi enfileirado.")
         except RecusaFila:
@@ -101,7 +102,7 @@ class Confirmacoes:
             if not proposta or proposta[0] != pedido.assinatura or proposta[1] <= agora:
                 raise RecusaFila("previa_invalida", "Confirmação inválida ou expirada. Solicite uma nova prévia.")
             _, prazo, indice = proposta
-            campo = "aprovar" if paginas[indice][1] is Aceite else "continuar"
+            campo = next(iter(paginas[indice][1].model_fields))
             resposta = (ctx.input_responses or {}).get("aceite")
             if not (isinstance(resposta, ElicitResult) and resposta.action == "accept"
                     and (resposta.content or {}).get(campo) is True):

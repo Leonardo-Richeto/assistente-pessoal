@@ -1,0 +1,24 @@
+[Unit]
+Description=Tarefa do Claude Code %i
+ConditionPathExists=%h/tarefas/%i/execucao.json
+StartLimitIntervalSec=10min
+StartLimitBurst=6
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+ExecStart=/usr/bin/python3 %h/bin/retomada.py %i --worker
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartForceExitStatus=SIGTERM SIGHUP SIGINT
+RestartPreventExitStatus=1 2
+RestartSec=20s
+RestartSteps=3
+RestartMaxDelaySec=2min
+KillMode=control-group
+TimeoutStopSec=20s
+
+[Install]
+WantedBy=default.target
