@@ -3,7 +3,8 @@
 - Regras fixas, sem modelo: aviso de entrega ou falha (trabalho_avisos), pendência aberta, contato incerto e um resumo
   diário. Cada regra vira uma linha em `notificacoes` com chave única (deduplicação), numa transação só, com
   `ON CONFLICT DO NOTHING`: dois geradores ao mesmo tempo gravam uma linha.
-- Envio direto por um canal simples (webhook HTTP com token), independente de IA. Uma linha por transação, travada
+- Envio direto por um canal simples, independente de IA: webhook HTTP com token ou bot do Telegram (decisão de
+  2026-12-19: Telegram direto, só para o chat do titular; o bot não lê mensagens recebidas). Uma linha por transação, travada
   com SKIP LOCKED; a chave vai no cabeçalho `Idempotency-Key` para o destino descartar repetição.
 - Retry limitado: até 5 tentativas, com esperas de 5, 15, 30 e 60 s; depois, `falhou`. A meta é chegar em até 60 s
   quando o canal responde: primeira tentativa no ciclo seguinte (até 10 s); com duas falhas seguidas, a terceira
@@ -20,6 +21,7 @@
 import argparse
 import logging
 import os
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -75,6 +77,62 @@ class CanalWebhook:
             raise ErroEnvio(type(e).__name__) from None
         if not 200 <= r.status_code < 300:
             raise ErroEnvio(f"HTTP {r.status_code}")
+
+
+class CanalTelegram:
+    """sendMessage do Bot API para um chat fixo. 200 com `ok: true` = entregue.
+
+    O Telegram não aceita chave de idempotência: a entrega continua "pelo menos uma vez" e a chave vai no fim do
+    texto, para o titular reconhecer repetição. O token do bot vai na URL; por isso o log de pedidos do httpx2
+    sobe para WARNING e nenhum erro carrega a URL.
+    """
+
+    API = "https://api.telegram.org"
+
+    def __init__(self, token: str, chat: str, prazo_s: float = 10, api: str = API):
+        import httpx2
+        if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{30,}", token or ""):
+            raise SystemExit("NOTIFICACOES_TOKEN não tem o formato de token de bot do Telegram.")
+        if not re.fullmatch(r"-?\d{1,20}", chat or ""):
+            raise SystemExit("NOTIFICACOES_CHAT precisa ser o id numérico do chat do titular.")
+        partes = urlsplit(api)
+        local = partes.scheme == "http" and partes.hostname in ("127.0.0.1", "localhost", "::1")
+        if api != self.API and not local:
+            raise SystemExit("A API do Telegram só pode ser trocada por endereço local (teste).")
+        logging.getLogger("httpx2").setLevel(logging.WARNING)
+        self._api, self._token, self._chat = api.rstrip("/"), token, int(chat)
+        self._http = httpx2.Client(timeout=prazo_s, follow_redirects=False)
+
+    def _chamar(self, metodo: str, corpo: dict) -> dict:
+        import httpx2
+        try:
+            r = self._http.post(f"{self._api}/bot{self._token}/{metodo}", json=corpo)
+        except httpx2.HTTPError as e:
+            raise ErroEnvio(type(e).__name__) from None
+        if not 200 <= r.status_code < 300:
+            raise ErroEnvio(f"HTTP {r.status_code}")
+        try:
+            dados = r.json()
+        except ValueError:
+            raise ErroEnvio("resposta sem JSON") from None
+        if not isinstance(dados, dict) or dados.get("ok") is not True:
+            raise ErroEnvio("Telegram recusou")
+        return dados
+
+    def enviar(self, chave: str, titulo: str, texto: str) -> None:
+        self._chamar("sendMessage", {"chat_id": self._chat, "text": f"{titulo}\n\n{texto}\n\n[{chave}]",
+                                     "link_preview_options": {"is_disabled": True}})
+
+
+def descobrir_chats(token: str, api: str = CanalTelegram.API) -> list[dict]:
+    """Chats privados que mandaram mensagem ao bot (getUpdates). Uso único, para achar o NOTIFICACOES_CHAT."""
+    canal = CanalTelegram(token, "0", api=api)
+    vistos: dict[int, dict] = {}
+    for u in canal._chamar("getUpdates", {"allowed_updates": ["message"]}).get("result", []):
+        chat = (u.get("message") or {}).get("chat") or {}
+        if chat.get("type") == "private" and isinstance(chat.get("id"), int):
+            vistos[chat["id"]] = {"chat": chat["id"], "nome": str(chat.get("first_name", ""))[:40]}
+    return list(vistos.values())
 
 
 def _utc(momento: datetime | None) -> datetime | None:
@@ -224,17 +282,33 @@ class CaixaDeSaida:
             dormir(intervalo_s)
 
 
+def _canal_do_ambiente() -> Canal:
+    tipo = os.environ.get("NOTIFICACOES_CANAL", "")
+    if tipo == "webhook":
+        return CanalWebhook(os.environ["NOTIFICACOES_URL"], os.environ["NOTIFICACOES_TOKEN"])
+    if tipo == "telegram":
+        return CanalTelegram(os.environ.get("NOTIFICACOES_TOKEN", ""), os.environ.get("NOTIFICACOES_CHAT", ""))
+    raise SystemExit("Envio externo desligado (NOTIFICACOES_CANAL vazio): os avisos ficam só no banco.")
+
+
 def main(argv=None) -> int:  # pragma: no cover - serviço
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     analisador = argparse.ArgumentParser(prog="python -m assistente.notificacoes")
-    analisador.add_argument("comando", choices=["vigiar"])
-    analisador.parse_args(argv)
-    if os.environ.get("NOTIFICACOES_CANAL", "") != "webhook":
-        raise SystemExit("Envio externo desligado (NOTIFICACOES_CANAL vazio): os avisos ficam só no banco.")
+    analisador.add_argument("comando", choices=["vigiar", "testar", "descobrir-chat"])
+    comando = analisador.parse_args(argv).comando
+    if comando == "descobrir-chat":
+        for c in descobrir_chats(os.environ.get("NOTIFICACOES_TOKEN", "")):
+            print(f"chat {c['chat']} ({c['nome']})")
+        return 0
+    canal = _canal_do_ambiente()
+    if comando == "testar":
+        canal.enviar(f"teste:{datetime.now(FUSO):%Y%m%d%H%M%S}", "Teste do canal de avisos",
+                     "Se esta mensagem chegou, o canal da fila funciona. Nada foi enfileirado.")
+        print("enviado")
+        return 0
     titular = os.environ.get("FILA_TITULAR", "").strip().lower()
     if not titular:
         raise SystemExit("Falta FILA_TITULAR.")
-    canal = CanalWebhook(os.environ["NOTIFICACOES_URL"], os.environ["NOTIFICACOES_TOKEN"])
     bancos = Bancos.de_urls(os.environ["DATABASE_URL_LEITURA"], os.environ["DATABASE_URL_ESCRITA"])
     CaixaDeSaida(bancos, titular).vigiar(canal)
     return 0

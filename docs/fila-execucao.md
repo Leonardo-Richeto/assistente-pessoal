@@ -14,7 +14,7 @@ Valores entre `<...>` são do ambiente de Leonardo e não vão para o repo (D22)
 | Migração aditiva | `servidor/alembic/versions/0010_fila_execucao.py` | i7 | `alembic upgrade head` | não aplicada |
 | Porta da fila | `servidor/assistente/porta_fila.py` | i7 | `PORTA_FILA_ATIVA=true` | desligada |
 | Controles remotos MCP | `servidor/assistente/controle_fila.py` | i7 (servidor MCP) | `FILA_CONTROLAR=true` + `FILA_TITULAR` | desligados |
-| Caixa de saída (P8) | `servidor/assistente/notificacoes.py` | i7 | `NOTIFICACOES_CANAL=webhook` | desligada |
+| Caixa de saída (P8) | `servidor/assistente/notificacoes.py` | i7 | `NOTIFICACOES_CANAL=telegram` (ou `webhook`) | desligada |
 | Revisão e cota (P9) | `servidor/assistente/revisao_fila.py` | biblioteca | — | só simulação |
 | Métricas (P10) | `servidor/assistente/metricas_fila.py` | biblioteca | — | só gravação explícita |
 | Executor da VM | `vm-dev/executor_fila.py` (+ `ferramentas/fila/unidade.py`, `canal.py`) | VM `vm-dev` | serviço systemd de usuário | não instalado |
@@ -32,7 +32,8 @@ passa a reserva de volta ao Mac. O Mac confere, aplica numa pasta de revisão, r
 2. Migração 0009 aplicada em produção (P3.md).
 3. Backup do Postgres antes da 0010 (procedimento de `docs/IMPLANTACAO.md`).
 4. Validação do cliente MCP real (Duet/celular) antes de ligar `FILA_CONTROLAR` — ainda não feita (PLANO.md).
-5. Decisão de Leonardo sobre o canal de aviso antes de ligar `NOTIFICACOES_CANAL` (Ficha 24, "Finalizar e avisar").
+5. Canal de aviso: Telegram direto, num bot só de avisos (escolhido pelo Claude por delegação de Leonardo em
+   19/12/2026; Ficha 24, "Finalizar e avisar"). O bot só envia ao chat do titular e não lê mensagens.
 
 ## 3. Instalação no i7
 
@@ -227,8 +228,14 @@ O comando de teste é escrito pelo próprio Leonardo e nunca vem da fila. Uso: `
 3. Executor na VM (4) com `systemctl --user enable --now fila-executor`.
 4. Cliente do Mac (5), em modo manual (`passo`).
 5. `FILA_CONTROLAR=true` só depois de validar o cliente MCP real (roteiro 8.3).
-6. `NOTIFICACOES_CANAL=webhook`, `NOTIFICACOES_URL` (https), `NOTIFICACOES_TOKEN` só depois da escolha do canal.
-   Serviço: `python -m assistente.notificacoes vigiar` com as URLs de banco do servidor e `FILA_TITULAR`.
+6. Avisos: `NOTIFICACOES_CANAL=telegram`, `NOTIFICACOES_TOKEN` (token do bot) e `NOTIFICACOES_CHAT` (id numérico do
+   chat do titular) num arquivo de ambiente com modo 600. Achar o id: o titular manda `/start` ao bot e roda
+   `python -m assistente.notificacoes descobrir-chat`. Conferir com `python -m assistente.notificacoes testar`.
+   Serviço: `python -m assistente.notificacoes vigiar` com as URLs de banco do servidor e `FILA_TITULAR`, numa rede
+   com saída para `api.telegram.org`. O token vai na URL da API: o canal sobe o log do `httpx2` para WARNING e os
+   erros gravados trazem só o código HTTP. O Telegram não tem chave de idempotência; a chave do aviso vai no fim do
+   texto, entre colchetes, para reconhecer uma repetição. Alternativa: `NOTIFICACOES_CANAL=webhook`,
+   `NOTIFICACOES_URL` (https) e `NOTIFICACOES_TOKEN`.
 
 ## 7. Reversão
 
@@ -270,8 +277,8 @@ Usar um plano de ensaio em cópia isolada do agente WhatsApp, sem dado real, com
    confirmar e conferir histórico preservado. Cliente sem formulário: recusa orientando a pausar.
 
 ### 8.4 Avisos
-1. Destino de teste escolhido por Leonardo; conferir chegada em até 60 s depois da entrega.
-2. Derrubar o destino: até 5 tentativas, depois `falhou`; o trabalho não muda.
+1. Bot de teste no Telegram; conferir chegada em até 60 s depois da entrega (`enviada_em` menos `encerrado_em`).
+2. Derrubar o destino (tirar o vigia da rede com saída): até 5 tentativas, depois `falhou`; o trabalho não muda.
 
 ### 8.5 Métricas
 Gravar com `origem="medida"` as cinco entregas reais do piloto e a linha de base medida antes; o relatório só vale
@@ -282,6 +289,6 @@ para aceite com as duas origens `medida` e a meta atingida.
 - O executor exige que o plano aprove exatamente leitura, edição e testes, porque o `retomada.py` concede os três;
   plano só de leitura fica para o Mac.
 - `cancelar_trabalho` exige formulário (elicitação). Sem formulário, a ferramenta recusa e orienta a pausar.
-  Decisão de produto pendente para Leonardo.
+  Mantido assim em 19/12/2026 (Claude, por delegação de Leonardo): cancelar é irreversível e a pausa já protege.
 - Revisão independente e troca de provedor são simulações (P9); a Ficha 24 proíbe troca real.
 - A conferência de base Git usa só objetos SHA-1 (repositórios SHA-256 do Git não são suportados).

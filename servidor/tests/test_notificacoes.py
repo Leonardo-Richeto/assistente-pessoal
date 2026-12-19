@@ -284,6 +284,115 @@ def test_webhook_fora_do_ar_e_url_sem_https(amb):
         canal.enviar("k", "t", "x")
 
 
+# ---------------------------------------------------------------- canal Telegram contra Bot API local falsa
+
+TOKEN_FICTICIO = "123456789:AAFicticioDeTesteSemValorNenhumXYZ012"
+
+
+class _BotApi(BaseHTTPRequestHandler):
+    respostas: list[tuple[int, object]] = []
+    pedidos: list[tuple[str, dict]] = []
+
+    def do_POST(self):  # noqa: N802
+        corpo = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).pedidos.append((self.path, corpo))
+        status, dados = type(self).respostas.pop(0) if type(self).respostas else (200, {"ok": True, "result": {}})
+        bruto = dados if isinstance(dados, bytes) else json.dumps(dados).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(bruto)))
+        self.end_headers()
+        self.wfile.write(bruto)
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def bot_api():
+    _BotApi.respostas, _BotApi.pedidos = [], []
+    servidor = ThreadingHTTPServer(("127.0.0.1", 0), _BotApi)
+    t = threading.Thread(target=servidor.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{servidor.server_address[1]}", _BotApi
+    servidor.shutdown()
+    servidor.server_close()
+
+
+def test_telegram_entrega_no_chat_fixo_e_recusa_resposta_ruim(amb, bot_api, caplog):
+    api, b = bot_api
+    j = _entregue(amb)
+    canal = N.CanalTelegram(TOKEN_FICTICIO, "987654321", prazo_s=5, api=api)
+    b.respostas = [(429, {"ok": False}), (200, {"ok": False}), (200, b"nao-json")]
+    caixa = _caixa(amb)
+    with caplog.at_level("DEBUG"):
+        assert caixa.ciclo(canal)["adiadas"] == 1
+        assert _notificacoes(amb)[0].ultimo_erro == "HTTP 429"
+        for espera, erro in ((5, "Telegram recusou"), (15, "resposta sem JSON")):
+            amb.relogio.avancar(espera)
+            assert caixa.enviar(canal)["adiadas"] == 1
+            assert _notificacoes(amb)[0].ultimo_erro == erro
+        amb.relogio.avancar(30)
+        assert caixa.enviar(canal)["enviadas"] == 1
+    caminho, corpo = b.pedidos[-1]
+    assert caminho == f"/bot{TOKEN_FICTICIO}/sendMessage"
+    assert corpo["chat_id"] == 987654321
+    n = _notificacoes(amb)[0]
+    assert corpo["text"].startswith(f"Trabalho {j} entregue\n\n") and corpo["text"].endswith(f"[{n.chave}]")
+    assert n.estado == "enviada" and n.tentativas == 4
+    assert TOKEN_FICTICIO.split(":")[1] not in caplog.text  # o token nunca vai para o log
+    assert not any(TOKEN_FICTICIO.split(":")[1] in (a.dados or {}).get("erro", "")
+                   for a in amb.linhas(select(Auditoria)))
+
+
+def test_telegram_fora_do_ar_falha_sem_tocar_no_trabalho_nem_vazar_token(amb):
+    j = _entregue(amb)
+    antes = _trabalho(amb, j)
+    canal = N.CanalTelegram(TOKEN_FICTICIO, "987654321", prazo_s=1, api="http://127.0.0.1:9")
+    caixa = _caixa(amb)
+    caixa.gerar()
+    for espera in (0, 5, 15, 30, 60):
+        amb.relogio.avancar(espera)
+        caixa.enviar(canal)
+    n = _notificacoes(amb)[0]
+    assert (n.estado, n.tentativas) == ("falhou", 5)
+    assert "AAF" not in n.ultimo_erro and "127.0.0.1" not in n.ultimo_erro
+    assert _trabalho(amb, j) == antes
+
+
+def test_telegram_valida_token_chat_e_api():
+    for token in ("", "sem-dois-pontos", "123:curto", f"{TOKEN_FICTICIO}\n"):
+        with pytest.raises(SystemExit, match="token"):
+            N.CanalTelegram(token, "1")
+    for chat in ("", "@canal", "12 34", "1" * 21):
+        with pytest.raises(SystemExit, match="NOTIFICACOES_CHAT"):
+            N.CanalTelegram(TOKEN_FICTICIO, chat)
+    for api in ("https://outro.invalid", "http://api.telegram.org", "http://127.0.0.1.destino.invalid"):
+        with pytest.raises(SystemExit, match="API"):
+            N.CanalTelegram(TOKEN_FICTICIO, "1", api=api)
+    N.CanalTelegram(TOKEN_FICTICIO, "-100123")  # grupo também é aceito; só monta o cliente
+
+
+def test_telegram_descobre_so_chats_privados(bot_api):
+    api, b = bot_api
+    b.respostas = [(200, {"ok": True, "result": [
+        {"message": {"chat": {"id": 42, "type": "private", "first_name": "Titular"}}},
+        {"message": {"chat": {"id": 42, "type": "private", "first_name": "Titular"}}},
+        {"message": {"chat": {"id": -7, "type": "group", "title": "Grupo"}}},
+        {"edited_message": {"chat": {"id": 99, "type": "private"}}}]})]
+    assert N.descobrir_chats(TOKEN_FICTICIO, api=api) == [{"chat": 42, "nome": "Titular"}]
+    assert b.pedidos[0][0] == f"/bot{TOKEN_FICTICIO}/getUpdates"
+
+
+def test_canal_telegram_pelo_ambiente(monkeypatch):
+    monkeypatch.setenv("NOTIFICACOES_CANAL", "telegram")
+    monkeypatch.setenv("NOTIFICACOES_TOKEN", TOKEN_FICTICIO)
+    monkeypatch.delenv("NOTIFICACOES_CHAT", raising=False)
+    with pytest.raises(SystemExit, match="NOTIFICACOES_CHAT"):
+        N._canal_do_ambiente()
+    monkeypatch.setenv("NOTIFICACOES_CHAT", "42")
+    assert isinstance(N._canal_do_ambiente(), N.CanalTelegram)
+
+
 # ---------------------------------------------------------------- concorrência (Postgres)
 
 
