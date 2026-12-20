@@ -1,13 +1,12 @@
 """Controles do titular pela MCP (controle_fila.py) no app completo, com cliente FastMCP em memória.
 
-Compatibilidade móvel: SIMULADA por um cliente sem suporte a formulário (sem `elicitation_handler`) e pela forma dos
+Sem formulário MCP (Leonardo, 2026-12-20): todos os testes usam cliente sem `elicitation_handler`. Forma dos
 esquemas (só inteiros e textos). Isto NÃO valida o aplicativo do celular nem o Duet reais.
 """
 from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client
-from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -60,10 +59,6 @@ def auditoria(amb, ferramenta):
             select(Auditoria).where(Auditoria.ferramenta == ferramenta).order_by(Auditoria.id))]
 
 
-async def aceitar(mensagem, *args):
-    return {"cancelar": True}
-
-
 async def test_desligado_por_padrao_e_so_para_o_titular(amb):
     async with Client(criar_app(amb.cfg.model_copy(update={"fila_controlar": False}))) as c:
         assert not CONTROLES_FILA & {t.name for t in await c.list_tools()}
@@ -87,101 +82,83 @@ async def test_esquemas_simples_para_cliente_movel(amb):
     for nome, t in ferramentas.items():
         esquema = t.input_schema
         tipos = {p.get("type") for p in esquema["properties"].values()}
-        assert tipos <= {"integer", "string"}, (nome, tipos)
+        assert tipos <= {"integer", "string", "boolean"}, (nome, tipos)
         assert set(esquema.get("required", [])) == set(esquema["properties"]), nome
     assert ferramentas["cancelar_trabalho"].annotations.destructive_hint
     assert not ferramentas["pausar_trabalho"].annotations.destructive_hint
 
 
-async def test_cliente_sem_formulario_pausa_retoma_responde_e_nao_cancela(amb):
+async def pendencia_da_pausa(c, amb):
+    tid = trabalho(amb.fila, f"pz{len(amb.fila.decisoes_pendentes(DONO))}", reservar=True)
+    p = (await c.call_tool("pausar_trabalho", {"trabalho_id": tid})).data
+    amb.fila.aplicar_pausa(tid, 1, "vm-dev", p["id"])
+    pend = next(i for i in (await c.call_tool("consultar_pendencias", {})).data["itens"] if i["trabalho_id"] == tid)
+    assert pend["texto_de_fora"]["opcoes"] == ["retomar", "cancelar"]
+    return tid, {"decisao_id": pend["decisao_id"], "trabalho_id": tid, "plano_versao_id": pend["plano_versao_id"],
+                 "geracao": pend["geracao"]}
+
+
+async def test_cliente_sem_formulario_pausa_retoma_e_responde(amb):
     na_fila = trabalho(amb.fila, "fila")
-    reservado = trabalho(amb.fila, "res", reservar=True)
-    async with Client(criar_app(amb.cfg)) as c:  # sem elicitation_handler: como um cliente sem formulário
+    async with Client(criar_app(amb.cfg)) as c:  # sem elicitation_handler
         r = (await c.call_tool("pausar_trabalho", {"trabalho_id": na_fila})).data
         assert r["estado"] == "aplicada" and r["confirmacao"].endswith("Desfazer?")
         assert (await c.call_tool("pausar_trabalho", {"trabalho_id": na_fila})).data["repetido"]
         assert (await c.call_tool("retomar_trabalho", {"trabalho_id": na_fila})).data["estado_trabalho"] == "pendente"
-        p = (await c.call_tool("pausar_trabalho", {"trabalho_id": reservado})).data
-        assert p["estado"] == "pedida"  # o executor aplica no próximo ponto seguro
-        amb.fila.aplicar_pausa(reservado, 1, "vm-dev", p["id"])
-        pendente = (await c.call_tool("consultar_pendencias", {})).data["itens"][0]
-        assert pendente["texto_de_fora"]["opcoes"] == ["retomar", "cancelar"]
-        # Cancelar pela pergunta da pausa pularia o formulário: recusado, e a pendência continua aberta.
-        with pytest.raises(ToolError, match="cancelar_trabalho"):
-            await c.call_tool("responder_pendencia", {
-                "decisao_id": pendente["decisao_id"], "trabalho_id": reservado,
-                "plano_versao_id": pendente["plano_versao_id"], "geracao": pendente["geracao"],
-                "escolha": "cancelar"})
-        assert estado(amb, reservado) != "cancelado"
-        assert ("negado", "sem_formulario") in auditoria(amb, "responder_pendencia")
-        resposta = (await c.call_tool("responder_pendencia", {
-            "decisao_id": pendente["decisao_id"], "trabalho_id": reservado,
-            "plano_versao_id": pendente["plano_versao_id"], "geracao": pendente["geracao"],
-            "escolha": "retomar"})).data
+        tid, base = await pendencia_da_pausa(c, amb)
+        resposta = (await c.call_tool("responder_pendencia", {**base, "escolha": "retomar"})).data
         assert resposta["estado_trabalho"] == "reservado"
-        with pytest.raises(ToolError, match="formulário"):
-            await c.call_tool("cancelar_trabalho", {"trabalho_id": reservado, "motivo": "teste"})
-    assert estado(amb, reservado) == "reservado"
-    assert auditoria(amb, "cancelar_trabalho") == [("negado", "sem_formulario")]
+        with pytest.raises(ToolError):  # uso único
+            await c.call_tool("responder_pendencia", {**base, "escolha": "retomar"})
     assert ("ok", "autorizado") in auditoria(amb, "responder_pendencia")
 
 
+async def test_pendencia_da_pausa_aceita_cancelar_uma_vez(amb):
+    async with Client(criar_app(amb.cfg)) as c:
+        tid, base = await pendencia_da_pausa(c, amb)
+        r = (await c.call_tool("responder_pendencia", {**base, "escolha": "cancelar"})).data
+        assert r["estado_trabalho"] == "cancelado" and estado(amb, tid) == "cancelado"
+        with pytest.raises(ToolError):
+            await c.call_tool("responder_pendencia", {**base, "escolha": "cancelar"})
+
+
 @pytest.mark.parametrize("modo", ["legacy", "2026-07-28"])
-async def test_cancelar_com_formulario_nos_dois_protocolos(amb, modo):
+async def test_cancelar_com_intencao_confirmada(amb, modo):
     tid = trabalho(amb.fila, "c", reservar=True)
-    mensagens = []
-
-    async def confirmar(mensagem, *args):
-        mensagens.append(mensagem)
-        return {"cancelar": True}
-
-    async with Client(criar_app(amb.cfg), mode=modo, elicitation_handler=confirmar) as c:
-        r = (await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "Não precisa mais"})).data
+    async with Client(criar_app(amb.cfg), mode=modo) as c:  # sem formulário
+        r = (await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": " Não precisa mais ",
+                                                     "intencao_confirmada": True})).data
         assert r["estado"] == "cancelado"
         with pytest.raises(ToolError):
             await c.call_tool("retomar_trabalho", {"trabalho_id": tid})
-    assert len(mensagens) == 1 and f"trabalho {tid}" in mensagens[0] and "Irreversível" in mensagens[0]
-    assert all(len(linha) <= 120 for linha in mensagens[0].splitlines())
+    assert estado(amb, tid) == "cancelado"
+    assert ("ok", "autorizado") in auditoria(amb, "cancelar_trabalho")
+    with Session(amb.engine) as s:  # nada é apagado: o trabalho e o histórico continuam
+        assert s.get(Trabalho, tid) is not None
     with pytest.raises(Exception):
         amb.fila.renovar(tid, 1, "vm-dev")  # o executor é recusado no próximo contato
 
 
-@pytest.mark.parametrize("resposta", [ElicitResult(action="decline"), ElicitResult(action="cancel"),
-                                      {"cancelar": False}])
-async def test_cancelamento_recusado_no_formulario_nao_muda_nada(amb, resposta):
+async def test_cancelar_sem_confirmar_recusa_e_nao_muda_nada(amb):
     tid = trabalho(amb.fila, "r", reservar=True)
-
-    async def recusar(*args):
-        return resposta
-
-    async with Client(criar_app(amb.cfg), elicitation_handler=recusar) as c:
+    async with Client(criar_app(amb.cfg)) as c:
+        with pytest.raises(ToolError, match="intencao_confirmada"):
+            await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste", "intencao_confirmada": False})
         with pytest.raises(ToolError):
             await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste"})
+        with pytest.raises(ToolError):
+            await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste", "intencao_confirmada": "true"})
     assert estado(amb, tid) == "reservado"
-    assert auditoria(amb, "cancelar_trabalho")[-1] == ("negado", "sem_aceite")
+    assert auditoria(amb, "cancelar_trabalho")[0] == ("negado", "sem_confirmacao")
 
 
-async def test_cancelamento_com_previa_desatualizada_ou_troca_de_conta(amb):
-    tid = trabalho(amb.fila, "d")
-
-    async def mudar_estado(*args):
-        amb.fila.reservar("vm-dev", trabalho_id=tid)  # o trabalho andou enquanto o formulário estava aberto
-        return {"cancelar": True}
-
-    async with Client(criar_app(amb.cfg), mode="legacy", elicitation_handler=mudar_estado) as c:
-        # Protocolo novo: a assinatura da prévia já não confere; antigo: a conferência final acha a mudança.
-        with pytest.raises(ToolError, match="mudou|inválida"):
-            await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste"})
-    assert estado(amb, tid) == "reservado"
-
-    async def trocar(*args):
+async def test_cancelar_com_troca_de_conta_recusa(amb):
+    tid = trabalho(amb.fila, "t")
+    async with Client(criar_app(amb.cfg)) as c:
         amb.token.claims["identidade"] = OUTRO
-        return {"cancelar": True}
-
-    async with Client(criar_app(amb.cfg), elicitation_handler=trocar) as c:
         with pytest.raises(ToolError):
-            await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste"})
-    assert estado(amb, tid) == "reservado"
+            await c.call_tool("cancelar_trabalho", {"trabalho_id": tid, "motivo": "teste", "intencao_confirmada": True})
+    assert estado(amb, tid) == "pendente"
 
 
 async def test_ids_fora_do_escopo_parecem_inexistentes(amb):
@@ -189,10 +166,10 @@ async def test_ids_fora_do_escopo_parecem_inexistentes(amb):
     outro_projeto = trabalho(amb.fila, "y", projeto="outro", reservar=True)
     d = amb.fila.pedir_decisao(alheio, 1, "vm-dev", "Pergunta?", ["sim", "não"])
     meu = trabalho(amb.fila, "z", reservar=True)
-    async with Client(criar_app(amb.cfg), elicitation_handler=aceitar) as c:
+    async with Client(criar_app(amb.cfg)) as c:
         for tid in (alheio, outro_projeto, 999999):
             for nome, args in (("pausar_trabalho", {}), ("retomar_trabalho", {}),
-                               ("cancelar_trabalho", {"motivo": "x"})):
+                               ("cancelar_trabalho", {"motivo": "x", "intencao_confirmada": True})):
                 with pytest.raises(ToolError, match="indisponível"):
                     await c.call_tool(nome, {"trabalho_id": tid, **args})
         with pytest.raises(ToolError, match="indisponível"):

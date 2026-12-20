@@ -5,28 +5,25 @@
 - Projeto fixo (agente-whatsapp). Um ID fora do titular ou do projeto recebe a mesma resposta de um inexistente.
 - Pausar vale no próximo ponto seguro do executor e é reversível (retomar). Retomar responde à pergunta da pausa.
 - Responder pendência: uso único, preso a trabalho, versão do plano e geração mostrados em `consultar_pendencias`.
-- Cancelar é irreversível (o histórico fica): exige o formulário do cliente. Cliente sem formulário (ex.: móvel) é
-  recusado e orientado a pausar, que tem o mesmo efeito imediato e pode ser desfeito.
+- Sem formulário MCP (Leonardo, 2026-12-20): o Claude confirma a intenção na conversa, no máximo uma vez; pedido
+  explícito dispensa. Cancelar (o histórico fica) pede só essa confirmação, passada em `intencao_confirmada`.
 Nenhum controle inicia execução, envia mensagem ou muda permissões.
 """
 
-from dataclasses import dataclass
 from typing import Annotated
 
 import anyio
-from fastmcp import Context, FastMCP
+from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from mcp_types import InputRequiredResult
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import Field, StrictBool
 from sqlalchemy import select
 
 from .db import Bancos
-from .enfileiramento import Confirmacoes
 from .fila_mcp import RecusaFila, conta_da_sessao
 from .modelos import PROJETO_FILA as PROJETO
 from .modelos import Trabalho, TrabalhoDecisao, TrabalhoPausa
-from .trabalhos import ErroFila, Fila, _sha
+from .trabalhos import ErroFila, Fila
 
 REVERSIVEL = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 # Uso único: repetir a mesma resposta é recusado, não devolve o mesmo resultado.
@@ -35,26 +32,8 @@ IRREVERSIVEL = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempot
 Id = Annotated[int, Field(ge=1, le=2147483647, strict=True, description="ID do trabalho na fila.")]
 
 
-class ConfirmarCancelamento(BaseModel):
-    cancelar: StrictBool = Field(title="Confirmo o cancelamento (o histórico fica)")
-
-
-@dataclass(frozen=True)
-class _Cancelamento:
-    titular: str
-    trabalho_id: int
-    geracao: int
-    estado: str
-    motivo: str
-
-    @property
-    def assinatura(self) -> str:
-        return _sha(["cancelar", PROJETO, self.titular, self.trabalho_id, self.geracao, self.estado, self.motivo])
-
-
 def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
     fila = Fila(bancos)
-    confirmacoes = Confirmacoes()
 
     def sessao():
         if conta_da_sessao() != titular:
@@ -110,11 +89,6 @@ def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
                 d = s.get(TrabalhoDecisao, decisao_id)
                 if d is None or d.trabalho_id != trabalho_id or d.titular != titular:
                     raise RecusaFila("fora_do_escopo", "Pendência indisponível.")
-                # Cancelar pela pergunta da pausa pularia o formulário de cancelar_trabalho (irreversível).
-                da_pausa = s.scalars(select(TrabalhoPausa.id).where(TrabalhoPausa.decisao_id == d.id)).first()
-                if da_pausa is not None and escolha.strip() == "cancelar":
-                    raise RecusaFila("sem_formulario", "Para cancelar, use cancelar_trabalho, que pede confirmação "
-                                                       "no formulário. Para seguir, responda retomar.")
         await anyio.to_thread.run_sync(conferir)
         r = await rodar(fila.decidir, decisao_id, titular, plano_versao_id, geracao, escolha)
         return {"id": r["decisao_id"], "trabalho_id": trabalho_id, "escolha": r["escolha"],
@@ -123,26 +97,18 @@ def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
 
     @app.tool(annotations=IRREVERSIVEL)
     async def cancelar_trabalho(
-        ctx: Context, trabalho_id: Id,
+        trabalho_id: Id,
         motivo: Annotated[str, Field(min_length=1, max_length=300, description="Motivo curto, guardado no histórico.")],
-    ) -> dict | InputRequiredResult:
-        """Cancela um trabalho seu, com confirmação no formulário do cliente. Sem formulário, use pausar_trabalho."""
+        intencao_confirmada: Annotated[StrictBool, Field(description=(
+            "O Claude só passa true depois de o dono confirmar, uma vez na conversa, a intenção de cancelar "
+            "este trabalho (ou de pedir o cancelamento de forma explícita)."))],
+    ) -> dict:
+        """Cancela um trabalho seu. Irreversível (o histórico fica). Confirme a intenção com o dono uma vez."""
         sessao()
-        t = await anyio.to_thread.run_sync(do_escopo, trabalho_id)
-        recursos = ctx.session.client_capabilities
-        if not recursos or recursos.elicitation is None:
-            raise RecusaFila("sem_formulario", "Cancelar exige o formulário de confirmação do cliente. "
-                                               "Sem ele, use pausar_trabalho (mesmo efeito imediato e reversível).")
-        pedido = _Cancelamento(titular, trabalho_id, t.geracao, t.estado, motivo.strip())
-        texto = (f"{PROJETO} · cancelar o trabalho {trabalho_id} (estado {t.estado}, geração {t.geracao}).\n"
-                 f"Motivo: {pedido.motivo[:180]}\nIrreversível; o histórico fica.")
-        pergunta = await confirmacoes.pedir(ctx, pedido, paginas=[(texto, ConfirmarCancelamento)])
-        if pergunta is not None:
-            return pergunta
-        sessao()
-        atual = await anyio.to_thread.run_sync(do_escopo, trabalho_id)
-        if (atual.geracao, atual.estado) != (pedido.geracao, pedido.estado):
-            raise RecusaFila("previa_desatualizada", "O trabalho mudou durante a confirmação. Peça de novo.")
-        r = await rodar(fila.cancelar, trabalho_id, titular, pedido.motivo)
+        await anyio.to_thread.run_sync(do_escopo, trabalho_id)
+        if intencao_confirmada is not True:
+            raise RecusaFila("sem_confirmacao", "Confirme com o dono a intenção de cancelar este trabalho e chame "
+                                                "de novo com intencao_confirmada=true. Para só parar, use pausar_trabalho.")
+        r = await rodar(fila.cancelar, trabalho_id, titular, motivo.strip())
         return {"id": trabalho_id, "estado": r["estado"], "geracao": r["geracao"],
                 "confirmacao": f"Trabalho {trabalho_id} cancelado. O histórico continua em consultar_eventos."}

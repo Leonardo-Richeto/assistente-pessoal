@@ -1467,7 +1467,7 @@ def test_enfileiramento_mcp_concorrente(amb, divergente):
 
 
 @so_pg
-async def test_aprovacao_mcp_com_papeis_e_substituicao(amb, monkeypatch):
+async def test_enfileirar_mcp_com_papeis_e_substituicao(amb, monkeypatch):
     from types import SimpleNamespace
 
     from fastmcp import Client, FastMCP
@@ -1484,12 +1484,9 @@ async def test_aprovacao_mcp_com_papeis_e_substituicao(amb, monkeypatch):
     monkeypatch.setattr(T, "_agora_utc", amb.relogio)
     registrar_enfileiramento(app, amb.fila.bancos, amb.titular)
 
-    async def sim(*args):
-        return {"aprovar": True}
-
     dados = {"plano": "teste", "versao": 1, "base_git": BASE, "escopo": "Testar entrega",
              "permissoes": ["ler_repositorio", "escrever_repositorio", "executar_testes"]}
-    async with Client(app, elicitation_handler=sim) as c:
+    async with Client(app) as c:
         a = (await c.call_tool("enfileirar_plano", dados)).data
         assert (await c.call_tool("enfileirar_plano", dados)).data["id"] == a["id"]
         amb.fila.reservar("vm", trabalho_id=a["id"], titular=amb.titular)

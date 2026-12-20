@@ -296,8 +296,8 @@ Usar um plano de ensaio em cópia isolada do agente WhatsApp, sem dado real, com
 ### 8.3 Controles remotos (cliente real)
 1. Duet/celular: `pausar_trabalho` durante a execução → a pausa vale no próximo ponto seguro e aparece a pendência.
 2. `responder_pendencia` com "retomar"; repetir a resposta: recusada.
-3. `cancelar_trabalho`: o cliente mostra o formulário com o texto completo; recusar e conferir que nada mudou;
-   confirmar e conferir histórico preservado. Cliente sem formulário: recusa orientando a pausar.
+3. `cancelar_trabalho`: sem formulário. O Claude confirma a intenção uma vez na conversa. Sem `intencao_confirmada=true`
+   a ferramenta recusa e nada muda; com ele, cancela e o histórico fica. A pergunta da pausa também aceita "cancelar".
 
 ### 8.4 Avisos
 1. Bot de teste no Telegram; conferir chegada em até 60 s depois da entrega (`enviada_em` menos `encerrado_em`).
@@ -311,7 +311,7 @@ para aceite com as duas origens `medida` e a meta atingida.
 
 - O executor exige que o plano aprove exatamente leitura, edição e testes, porque o `retomada.py` concede os três;
   plano só de leitura fica para o Mac.
-- `cancelar_trabalho` exige formulário (elicitação). Sem formulário, a ferramenta recusa e orienta a pausar.
-  Mantido assim em 19/12/2026 (Claude, por delegação de Leonardo): cancelar é irreversível e a pausa já protege.
+- Nenhuma ferramenta da fila usa formulário MCP (Leonardo, 2026-12-20). `cancelar_trabalho` exige o parâmetro
+  `intencao_confirmada=true`, que o Claude só passa depois de confirmar a intenção com o dono, uma vez.
 - Revisão independente e troca de provedor são simulações (P9); a Ficha 24 proíbe troca real.
 - A conferência de base Git usa só objetos SHA-1 (repositórios SHA-256 do Git não são suportados).

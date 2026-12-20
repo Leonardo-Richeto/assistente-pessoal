@@ -413,10 +413,7 @@ async def test_controles_mcp_com_papeis_postgres(amb, monkeypatch):
     amb.projeto = PROJETO
     j, r = amb.reservado()
 
-    async def confirmar(*args):
-        return {"cancelar": True}
-
-    async with Client(app, elicitation_handler=confirmar) as c:
+    async with Client(app) as c:
         p = (await c.call_tool("pausar_trabalho", {"trabalho_id": j})).data
         amb.fila.aplicar_pausa(j, r["geracao"], "exec-a", p["id"])
         assert (await c.call_tool("retomar_trabalho", {"trabalho_id": j})).data["estado_trabalho"] == "reservado"
@@ -424,7 +421,7 @@ async def test_controles_mcp_com_papeis_postgres(amb, monkeypatch):
         await c.call_tool("responder_pendencia", {"decisao_id": d["decisao_id"], "trabalho_id": j,
                                                   "plano_versao_id": d["plano_versao_id"], "geracao": r["geracao"],
                                                   "escolha": "sim"})
-        assert (await c.call_tool("cancelar_trabalho", {"trabalho_id": j, "motivo": "fim do ensaio"})).data[
+        assert (await c.call_tool("cancelar_trabalho", {"trabalho_id": j, "motivo": "fim do ensaio", "intencao_confirmada": True})).data[
             "estado"] == "cancelado"
 
 
