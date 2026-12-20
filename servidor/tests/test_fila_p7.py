@@ -483,6 +483,23 @@ def test_repetir_trata_indisponivel_como_transitorio():
         repetir(lambda: (_ for _ in ()).throw(ErroCanal("sem_reserva", "x")), dormir=lambda s: None)
 
 
+def test_p7_executor_com_token_do_mac_nao_falha_trabalho_alheio(p7):
+    """8.1.2 em produção (2026-12-20): com o token do Mac, a porta reservou trabalho novo para "mac" e o executor da
+    VM o marcou como falhou. Agora devolve sem escrever nada e o Mac segue com a reserva dele."""
+    amb = p7.amb
+    tid = p7.enfileirar()
+    vm_com_token_errado = X.Executor(p7.canal_mac, amb.titular, execucao=X.ExecucaoDireta(), dormir=lambda s: None,
+                                     min_livre=0)
+    assert vm_com_token_errado.ciclo() == "reserva_de_outra_maquina"
+    assert amb.estado(tid) == "reservado" and not (r.ROOT / ".fila" / f"{tid}.json").exists()
+    assert "falha" not in _tipos(amb, tid)
+    assert p7.mac().passo() == "enviado"  # o Mac recupera a reserva por minhas_reservas
+    vm = p7.vm()
+    assert vm.ciclo() == "iniciado"
+    assert vm.ciclo() == "devolvido", _motivo(p7, tid)
+    assert p7.mac().passo() == "concluido"
+
+
 # ---------------------------------------------------------------- teste automático da VM em produção
 
 

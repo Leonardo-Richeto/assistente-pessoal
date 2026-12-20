@@ -192,6 +192,10 @@ class Executor:
         return self._adotar(reserva)
 
     def _adotar(self, reserva: dict) -> str:
+        if reserva.get("executor") != self.maquina:
+            # Token de outra máquina (8.1.2): a porta reservou pelo papel dela. Não grava nem falha nada; a dona da
+            # reserva a recupera por `minhas_reservas`.
+            return "reserva_de_outra_maquina"
         e = {"trabalho_id": reserva["trabalho_id"], "geracao": reserva["geracao"], "fase": "preparando",
              "tarefa": f"fila-{reserva['trabalho_id']}-g{reserva['geracao']}", "reserva": reserva}
         if self._arquivo(e["trabalho_id"]).exists():
