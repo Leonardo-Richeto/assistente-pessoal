@@ -26,6 +26,13 @@ Diferenças da instalação real em relação às seções 3 a 5:
 - **Estado local de outro banco:** IDs recomeçam em 1 na produção. O executor agora só retoma estado aberto do
   mesmo plano e base; o resto vai para `~/tarefas/.fila/antigos` sem apagar (trabalho 1 falhou por isso).
 - Uma sessão do Claude Code aberta antes de ligar `FILA_ENFILEIRAR` não vê `enfileirar_plano`: use sessão nova.
+- **Controle da VM sem senha:** `/etc/sudoers.d/vm-dev` deixa o usuário de operação ligar, desligar, reiniciar e
+  forçar o desligamento só do domínio `dev`, além de ler estado, IP, XML e log dele (nada de criar ou apagar). No
+  sudoers, o `:` de `qemu:///system` precisa de `\:`; valide com `visudo -cf` num arquivo temporário antes de instalar.
+- **Reboot da VM:** em 20/12/2026 um `systemctl reboot` dentro da VM a deixou desligada (libvirt registrou
+  `reason=shutdown`). Depois de um `virsh start` limpo, `virsh reboot dev` volta em menos de 1 min. Provável causa: a
+  VM rodava com a configuração viva de um início antigo; não confirmado.
+- Roteiro 8 feito em produção em 20/12/2026: 8.1.1–8.1.3, 8.2 (trabalhos 3, 4 e 6), 8.3 e 8.4. Falta o 8.5.
 
 Valores entre `<...>` são do ambiente de Leonardo e não vão para o repo (D22): usuário, hosts, tokens, caminhos.
 

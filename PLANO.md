@@ -407,16 +407,16 @@ hábitos marcar (3 a 5).
 - [x] Consultas MCP da Ficha 24 com identidade da sessão, isolamento por projeto e auditoria. Desativadas por padrão.
 - [x] [Enfileiramento MCP](P3.md#enfileiramento-pelo-mcp) com confirmação interativa, controle de versão e permissões.
 - [x] Validar a confirmação no Claude Code do Mac em ambiente de teste, incluindo recusa, aceite e repetição.
-- [ ] Validar separadamente o cliente móvel antes de liberar a escrita por ele.
+- [x] Validar separadamente o cliente móvel antes de liberar a escrita por ele (app do celular, 2026-12-20).
 - [x] P7 em código — porta da fila (canal por máquina, ações tipadas), executor da VM sobre o `retomada.py`, cliente
   do Mac e unidade verificável, com prova de ponta a ponta simulada (CLI substituta, quedas e reinício). Migração
   0010 aditiva. [Instalação e reversão](docs/fila-execucao.md). Nada ativado (noite de 18/12/2026).
 - [x] P7 real — em produção desde 2026-12-20 (0011 aplicada, porta, túneis, executor e cliente; [estado](docs/fila-execucao.md#0-estado-em-produção-2026-12-20)).
-  Trabalho 3 concluído de ponta a ponta; 8.1.1 ok. Faltam 8.1.2–8.1.3 e 8.2.4–8.2.5 (Mac desligado, VM reiniciada).
+  Roteiro 8.1–8.2 completo em 2026-12-20 (trabalhos 3, 4 e 6; 8.1.2 achou e corrigiu um defeito do executor).
 - [x] Controles remotos pelo MCP em código (`FILA_CONTROLAR`, desligado): pausa, retomada, cancelamento com
   formulário e resposta de uso único, testados com `fastmcp.Client` nos dois protocolos e cliente sem formulário.
-- [ ] Controles remotos no cliente real (Duet/celular) — roteiro 8.3. Sem formulário, cancelar recusa (mantido em
-  19/12/2026).
+- [x] Controles remotos no cliente real (app do celular) — roteiro 8.3 em 2026-12-20; `FILA_CONTROLAR` ligado; sem formulário desde a D33 (cancelar pede só
+  confirmação de intenção na conversa).
 - [x] P8 em código — caixa de saída, regras, retry limitado, deduplicação, webhook; testado com destino falso.
 - [x] Canal de aviso: Telegram direto, bot só de avisos (`CanalTelegram`, 19/12/2026), testado com Bot API falsa.
 - [x] P8 ativo — avisos pelo Telegram em produção (2026-12-20): 8.4.1 (aviso 2,4 s depois da entrega) e 8.4.2 (5 tentativas, `falhou`, trabalho intacto).
