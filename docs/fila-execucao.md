@@ -9,6 +9,11 @@ Ligado: migrações até a 0011, `porta-fila`, túneis do i7 para a VM e do Mac 
 do Mac em modo manual (`passo`), `FILA_TITULAR`, `FILA_ENFILEIRAR=true` e avisos pelo Telegram (`avisos-fila`, perfil
 `avisos`). Desligado: `FILA_CONTROLAR` (falta o roteiro 8.3). Primeiro trabalho concluído de ponta a ponta: o 3.
 
+**Desde 20/12/2026 (Leonardo): nada da fila roda no Mac.** O papel do Mac nos trabalhos remotos passou para o
+integrador no i7 (`ferramentas/fila/integrador/`, máquina `i7`, papel `integrador`); a VM devolve para `i7`. A
+máquina `mac` saiu de `PORTA_FILA_MAQUINAS` (token antigo recusado) e o túnel do Mac foi desligado. Trabalho
+iniciado no Mac não usa a fila. A seção 5 fica como histórico.
+
 Diferenças da instalação real em relação às seções 3 a 5:
 
 - **Túnel da VM** é serviço do sistema (`/etc/systemd/system/tunel-fila-vm.service`, `User=fila`), não de usuário;

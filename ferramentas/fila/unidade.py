@@ -416,7 +416,9 @@ def instantaneo_git(repo: Path, base_git: str) -> Tuple[bytes, Arquivos, Omitido
     def git(*args) -> bytes:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GIT_CONFIG_NOSYSTEM": "1",
                "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
-        return subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", *args], env=env,
+        # safe.directory: no i7 o repo base é do usuário de operação e o integrador roda como `fila` (só leitura).
+        return subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*", *args],
+                              env=env,
                               check=True, stdout=subprocess.PIPE, timeout=60).stdout
 
     exigir(_SHA1.fullmatch(base_git), "base inválida")
