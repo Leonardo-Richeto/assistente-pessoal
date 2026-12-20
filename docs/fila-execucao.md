@@ -1,8 +1,31 @@
 # Fila de desenvolvimento Mac + i7: execução real, controles, avisos e métricas
 
-Instalação, ativação, reversão e roteiro do primeiro teste real. **Nada disto está ativado.** Tudo foi escrito e
-testado no Compose de teste (`tarefa-noite-fila-1812`) na noite de 18 para 19/12/2026, com CLI substituta, git
-substituto de leitura, Mac simulado e destinos falsos. Nenhum passo abaixo foi executado no i7, na VM ou no Mac reais.
+Instalação, ativação, reversão e roteiro do primeiro teste real. Escrito e testado no Compose de teste
+(`tarefa-noite-fila-1812`) na noite de 18 para 19/12/2026; **ativado em produção em 20/12/2026** (seção 0).
+
+## 0. Estado em produção (2026-12-20)
+
+Ligado: migrações até a 0011, `porta-fila`, túneis do i7 para a VM e do Mac para o i7, `fila-executor` na VM, cliente
+do Mac em modo manual (`passo`), `FILA_TITULAR`, `FILA_ENFILEIRAR=true` e avisos pelo Telegram (`avisos-fila`, perfil
+`avisos`). Desligado: `FILA_CONTROLAR` (falta o roteiro 8.3). Primeiro trabalho concluído de ponta a ponta: o 3.
+
+Diferenças da instalação real em relação às seções 3 a 5:
+
+- **Túnel da VM** é serviço do sistema (`/etc/systemd/system/tunel-fila-vm.service`, `User=fila`), não de usuário;
+  um arquivo em `/etc/sudoers.d/` deixa o usuário de operação só ligar, desligar e reiniciar esse serviço.
+- **Override** `compose.fila.yml` mora ao lado do `.env` e entra no `COMPOSE_FILE` como `../compose.fila.yml`:
+  caminho absoluto quebra o `verificar.sh` (que prefixa a pasta do app). Segredos da porta num `fila.env` próprio
+  (600), não no `.env`; o `avisos-fila` recebe só o titular e o `telegram.env`, sem os tokens das máquinas.
+- **Reiniciar o `servidor` sempre junto com o `tailscale`** (`network_mode: service:servidor`): reiniciar só o
+  servidor deixa o tailscale sem rede e o conector cai com 502 (aconteceu em 20/12/2026, cerca de 45 min).
+- **Base isolada:** o repo do agente passa de 128 MB por causa de `eval/runs`; o Mac usa um repo próprio com a
+  árvore do agente sem essa pasta. A base Git dos planos é um commit desse repo.
+- **Teste automático da VM:** `teste_vm` no `executor.json` (imagem de teste construída na VM a partir do
+  `Dockerfile`, alvo `test`, e testes deselecionados). Sem ele o executor não gera a evidência que o Mac exige.
+  O aceite do Mac é um script fixo que roda os unitários numa cópia, em contêiner sem rede.
+- **Estado local de outro banco:** IDs recomeçam em 1 na produção. O executor agora só retoma estado aberto do
+  mesmo plano e base; o resto vai para `~/tarefas/.fila/antigos` sem apagar (trabalho 1 falhou por isso).
+- Uma sessão do Claude Code aberta antes de ligar `FILA_ENFILEIRAR` não vê `enfileirar_plano`: use sessão nova.
 
 Valores entre `<...>` são do ambiente de Leonardo e não vão para o repo (D22): usuário, hosts, tokens, caminhos.
 
@@ -245,7 +268,7 @@ Nada é apagado; reverter é desligar.
 |---|---|---|
 | Executor da VM | `systemctl --user disable --now fila-executor` | trabalho reservado vira incerto em 120 s; reconciliar ou liberar pelo titular |
 | Porta | `docker compose -f docker-compose.yml -f deploy/paperless/rede.yml -f compose.fila.yml stop porta-fila` e `PORTA_FILA_ATIVA=false` | nenhuma máquina alcança a fila |
-| Túnel | `systemctl --user disable --now tunel-fila-vm` (usuário `fila` no i7) | a VM perde o canal |
+| Túnel | `sudo systemctl disable --now tunel-fila-vm.service` no i7; no Mac, `launchctl bootout gui/$(id -u)/<rótulo do túnel>` | a VM perde o canal |
 | Controles MCP | `FILA_CONTROLAR=false` e reiniciar o servidor | as quatro ferramentas somem |
 | Avisos | parar `vigiar` ou esvaziar `NOTIFICACOES_CANAL` | linhas ficam pendentes no banco |
 | Tokens | tirar a máquina de `PORTA_FILA_MAQUINAS` e reiniciar a porta | token antigo recusado |

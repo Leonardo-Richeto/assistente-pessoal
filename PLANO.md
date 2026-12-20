@@ -411,14 +411,15 @@ hábitos marcar (3 a 5).
 - [x] P7 em código — porta da fila (canal por máquina, ações tipadas), executor da VM sobre o `retomada.py`, cliente
   do Mac e unidade verificável, com prova de ponta a ponta simulada (CLI substituta, quedas e reinício). Migração
   0010 aditiva. [Instalação e reversão](docs/fila-execucao.md). Nada ativado (noite de 18/12/2026).
-- [ ] P7 real — rodar o roteiro 8.1–8.2 de `docs/fila-execucao.md` no i7, na VM e no Mac (depois da 0010 aplicada).
+- [x] P7 real — em produção desde 2026-12-20 (0011 aplicada, porta, túneis, executor e cliente; [estado](docs/fila-execucao.md#0-estado-em-produção-2026-12-20)).
+  Trabalho 3 concluído de ponta a ponta; 8.1.1 ok. Faltam 8.1.2–8.1.3 e 8.2.4–8.2.5 (Mac desligado, VM reiniciada).
 - [x] Controles remotos pelo MCP em código (`FILA_CONTROLAR`, desligado): pausa, retomada, cancelamento com
   formulário e resposta de uso único, testados com `fastmcp.Client` nos dois protocolos e cliente sem formulário.
 - [ ] Controles remotos no cliente real (Duet/celular) — roteiro 8.3. Sem formulário, cancelar recusa (mantido em
   19/12/2026).
 - [x] P8 em código — caixa de saída, regras, retry limitado, deduplicação, webhook; testado com destino falso.
 - [x] Canal de aviso: Telegram direto, bot só de avisos (`CanalTelegram`, 19/12/2026), testado com Bot API falsa.
-- [ ] P8 ativo — roteiro 8.4 no piloto com bot real; depois a ativação em produção (autorização).
+- [x] P8 ativo — avisos pelo Telegram em produção (2026-12-20): 8.4.1 (aviso 2,4 s depois da entrega) e 8.4.2 (5 tentativas, `falhou`, trabalho intacto).
 - [x] P9 simulado — revisão independente seletiva, cota e troca de provedor com autorização (sem troca real).
 - [x] P10 em código — métricas de cinco entregas contra a linha de base, validadas só com dados sintéticos. A meta segue a D32 (2026-12-19) desde 2026-12-20: no máximo 1 decisão dispensável nas cinco entregas e defeitos não piores; tempo humano e saúde só informativos.
 - [ ] P10 real — medir a linha de base e as cinco entregas reais (`origem="medida"`).
