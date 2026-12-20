@@ -481,3 +481,38 @@ def test_repetir_trata_indisponivel_como_transitorio():
     assert repetir(chamada, dormir=lambda s: None) == "ok"
     with pytest.raises(ErroCanal, match="sem_reserva"):
         repetir(lambda: (_ for _ in ()).throw(ErroCanal("sem_reserva", "x")), dormir=lambda s: None)
+
+
+# ---------------------------------------------------------------- teste automático da VM em produção
+
+
+def _saida(codigo, texto):
+    return SimpleNamespace(returncode=codigo, stdout=texto.encode())
+
+
+def test_verificador_da_vm_roda_unitarios_sem_rede_e_devolve_evidencia(tmp_path):
+    chamadas = []
+
+    def rodar(cmd, **kw):
+        chamadas.append(cmd)
+        return _saida(0, "....\n1585 passed, 1 deselected in 59.62s\n")
+    cfg = {"imagem": "fila-teste-agente:1", "deselecionar": ["tests/unit/x.py::T::t"]}
+    ok, resumo = X.verificador(cfg, rodar)(tmp_path, "fila-3-g3")
+    assert ok and resumo.startswith("1585 passed, 1 deselected in 59.62s; sha256 ")
+    cmd = chamadas[0]
+    assert cmd[:2] == ["docker", "run"] and "--network" in cmd and cmd[cmd.index("--network") + 1] == "none"
+    assert "--read-only" in cmd and f"type=bind,src={tmp_path},dst=/src,readonly" in cmd
+    assert "'--deselect' 'tests/unit/x.py::T::t'" in cmd[-1] and "'-m' 'unit' 'tests/unit'" in cmd[-1]
+
+
+@pytest.mark.parametrize("codigo,texto", [(1, "3 failed, 1582 passed in 60s"), (0, "sem resumo"), (2, "")])
+def test_verificador_da_vm_reprova_falha_ou_relatorio_ausente(tmp_path, codigo, texto):
+    ok, resumo = X.verificador({"imagem": "img:1"}, lambda c, **k: _saida(codigo, texto))(tmp_path, "t")
+    assert ok is False and resumo.startswith("saída")
+
+
+def test_verificador_da_vm_docker_fora_e_transitorio_e_imagem_invalida_recusa(tmp_path):
+    with pytest.raises(ErroTransporte):
+        X.verificador({"imagem": "img:1"}, lambda c, **k: _saida(125, ""))(tmp_path, "t")
+    with pytest.raises(u.UnidadeInvalida):
+        X.verificador({"imagem": "img;rm -rf /"}, lambda c, **k: _saida(0, ""))(tmp_path, "t")

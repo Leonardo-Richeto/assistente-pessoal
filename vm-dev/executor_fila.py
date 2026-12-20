@@ -394,13 +394,52 @@ class Executor:
         return "devolvido"
 
 
+def comando_teste_vm(cfg: dict, repo: Path, nome: str) -> list[str]:
+    """Teste automático da VM (evidência que o Mac exige): unitários numa cópia dentro de um contêiner descartável,
+    sem rede e sem gravar na cópia. Imagem e testes vêm do executor.json da VM, nunca da fila."""
+    imagem, caminho = cfg["imagem"], cfg.get("testes", "tests/unit")
+    u.exigir(re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]{0,127}", imagem), "imagem de teste inválida")
+    pytest = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", cfg.get("marca", "unit"), caminho]
+    for item in cfg.get("deselecionar", []):
+        pytest += ["--deselect", item]
+    dentro = "cp -R /src /tmp/e && cd /tmp/e && exec " + " ".join(_aspas(p) for p in pytest)
+    return ["docker", "run", "--rm", "--name", nome, "--pull=never", "--network", "none", "--read-only",
+            "--tmpfs", "/tmp:exec", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+            "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
+            "--mount", f"type=bind,src={repo},dst=/src,readonly", imagem, "sh", "-c", dentro]
+
+
+def _aspas(texto: str) -> str:
+    return "'" + texto.replace("'", "'\"'\"'") + "'"
+
+
+def verificador(cfg: dict, rodar=subprocess.run) -> Callable[[Path, str], Tuple[bool, str]]:
+    def verificar(repo: Path, tarefa: str) -> Tuple[bool, str]:
+        nome = f"teste-{tarefa}-{os.urandom(4).hex()}"
+        try:
+            saida = rodar(comando_teste_vm(cfg, repo, nome), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          timeout=int(cfg.get("limite_s", 900)))
+        except subprocess.TimeoutExpired:
+            rodar(["docker", "rm", "-f", nome], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            return False, "tempo limite excedido"
+        if saida.returncode == 125:
+            raise ErroTransporte("ambiente de teste da VM indisponível")
+        resumo = re.findall(rb"^=*\s*(\d+ passed[^\n=]*?)\s*=*$", saida.stdout, re.MULTILINE)
+        if saida.returncode or not resumo:
+            return False, f"saída {saida.returncode}" + (f": {resumo[-1].decode()}" if resumo else "")
+        return True, f"{resumo[-1].decode()}; sha256 {hashlib.sha256(saida.stdout).hexdigest()}"
+    return verificar
+
+
 def main(argv=None) -> int:  # pragma: no cover - serviço na VM
     os.umask(0o077)
     cfg = json.loads((Path.home() / ".config" / "fila" / "executor.json").read_text())
     canal = Canal(ler_token(Path.home() / ".config" / "fila" / "token"),
                   socket_path=Path(cfg.get("socket", str(Path.home() / ".fila" / "porta.sock"))))
+    teste = cfg.get("teste_vm")
     Executor(canal, cfg["titular"], maquina=cfg.get("maquina", "vm-dev"),
-             devolver_para=cfg.get("devolver_para", "mac")).rodar()
+             devolver_para=cfg.get("devolver_para", "mac"),
+             verificar=verificador(teste) if teste else None).rodar()
     return 0
 
 
