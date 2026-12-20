@@ -85,6 +85,8 @@ services:
       NOME_USUARIO: ${NOME_USUARIO:-Leonardo}
       FILA_ENFILEIRAR: ${FILA_ENFILEIRAR:-false}
       FILA_TITULAR: ${FILA_TITULAR:-}
+      # Controles remotos da fila (pausar, retomar, responder, cancelar): só depois do roteiro 8.3.
+      FILA_CONTROLAR: ${FILA_CONTROLAR:-false}
       # Caminho DENTRO do container: vazio desliga o vault; /vault liga.
       VAULT_PATH: ${VAULT_PATH:-}
       PAPERLESS_URL: ${PAPERLESS_URL:-}

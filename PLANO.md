@@ -420,7 +420,7 @@ hábitos marcar (3 a 5).
 - [x] Canal de aviso: Telegram direto, bot só de avisos (`CanalTelegram`, 19/12/2026), testado com Bot API falsa.
 - [ ] P8 ativo — roteiro 8.4 no piloto com bot real; depois a ativação em produção (autorização).
 - [x] P9 simulado — revisão independente seletiva, cota e troca de provedor com autorização (sem troca real).
-- [x] P10 em código — métricas de cinco entregas contra a linha de base, validadas só com dados sintéticos.
+- [x] P10 em código — métricas de cinco entregas contra a linha de base, validadas só com dados sintéticos. A meta segue a D32 (2026-12-19) desde 2026-12-20: no máximo 1 decisão dispensável nas cinco entregas e defeitos não piores; tempo humano e saúde só informativos.
 - [ ] P10 real — medir a linha de base e as cinco entregas reais (`origem="medida"`).
 
 ## Sempre que surgir um dado novo

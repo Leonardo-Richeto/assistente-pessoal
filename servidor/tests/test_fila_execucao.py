@@ -258,6 +258,64 @@ def test_migracao_0010_offline_e_aditiva():
         assert proibido not in r.stdout, proibido
 
 
+def test_migracao_0011_offline_e_aditiva():
+    r = _alembic("postgresql+psycopg://x@localhost/x", "upgrade", "0010:0011", "--sql")
+    for trecho in ("ALTER TABLE metricas_entregas ADD COLUMN decisoes_dispensaveis INTEGER NOT NULL DEFAULT 0",
+                   "ALTER TABLE metricas_entregas ADD COLUMN decisoes_necessarias INTEGER NOT NULL DEFAULT 0",
+                   "CHECK (decisoes_dispensaveis >= 0)", "CHECK (decisoes_necessarias >= 0)"):
+        assert trecho in r.stdout, trecho
+    for proibido in ("DROP ", "GRANT", "REVOKE", "TRIGGER", "DELETE"):
+        assert proibido not in r.stdout, proibido
+
+
+def test_migracao_0011_no_sqlite_e_idempotente(tmp_path):
+    url = f"sqlite:///{tmp_path / 'm11.db'}"
+    _alembic(url, "upgrade", "0010")
+    _alembic(url, "upgrade", "0011")
+    colunas = {c["name"]: c for c in inspect(create_engine(url)).get_columns("metricas_entregas")}
+    assert {"decisoes_dispensaveis", "decisoes_necessarias"} <= set(colunas)
+    assert not colunas["decisoes_necessarias"]["nullable"]
+    _alembic(url, "downgrade", "0010")  # não apaga nada
+    assert "decisoes_necessarias" in {c["name"] for c in inspect(create_engine(url)).get_columns("metricas_entregas")}
+
+
+@so_pg
+def test_migracao_0011_no_postgres_preserva_linhas_e_privilegios(pg_url):
+    # pg_url já está na head (0011). Refaz o caminho 0010 -> 0011 num banco à parte, com uma linha antes.
+    import uuid
+    from sqlalchemy.engine import make_url
+    nome = f"teste_0011_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(pg_url, isolation_level="AUTOCOMMIT")
+    url = make_url(pg_url).set(database=nome).render_as_string(hide_password=False)
+    with admin.connect() as cx:
+        cx.execute(text(f'CREATE DATABASE "{nome}"'))
+    try:
+        _alembic(url, "upgrade", "0010")
+        eng = create_engine(url)
+        with eng.begin() as cx:
+            cx.execute(text("INSERT INTO metricas_entregas (origem, grupo, lote, entrega, tempo_humano_min, "
+                            "custo_centavos, interrupcoes, retrabalho, defeitos, saude) "
+                            "VALUES ('sintetica', 'piloto', 'l', 'e', 1, 1, 0, 0, 0, 50)"))
+        _alembic(url, "upgrade", "0011")
+        _alembic(url, "upgrade", "head")
+        with eng.connect() as cx:
+            assert cx.execute(text("SELECT decisoes_dispensaveis, decisoes_necessarias FROM metricas_entregas")
+                              ).one() == (0, 0)
+            for papel, priv in ((ESCRITA, "INSERT"), (LEITURA, "SELECT")):
+                for col in ("decisoes_dispensaveis", "decisoes_necessarias"):
+                    assert cx.execute(text(f"SELECT has_column_privilege('{papel}', 'metricas_entregas', "
+                                           f"'{col}', '{priv}')")).scalar(), (papel, col)
+            assert not cx.execute(text(f"SELECT has_column_privilege('{ESCRITA}', 'metricas_entregas', "
+                                       "'decisoes_necessarias', 'UPDATE')")).scalar()
+        with eng.begin() as cx, pytest.raises(Exception):
+            cx.execute(text("UPDATE metricas_entregas SET decisoes_necessarias = -1"))
+        eng.dispose()
+    finally:
+        with admin.connect() as cx:
+            cx.execute(text(f'DROP DATABASE IF EXISTS "{nome}" WITH (FORCE)'))
+        admin.dispose()
+
+
 def _paridade(engine) -> None:
     insp = inspect(engine)
     for nome in NOVAS:

@@ -636,6 +636,8 @@ class MetricaEntrega(Base):
         CheckConstraint(_em("grupo", GRUPOS_METRICA), name="ck_metricas_entregas_grupo"),
         CheckConstraint("tempo_humano_min >= 0 AND custo_centavos >= 0 AND interrupcoes >= 0 AND retrabalho >= 0 "
                         "AND defeitos >= 0 AND saude BETWEEN 0 AND 100", name="ck_metricas_entregas_valores"),
+        CheckConstraint("decisoes_dispensaveis >= 0", name="ck_metricas_entregas_decisoes_dispensaveis"),
+        CheckConstraint("decisoes_necessarias >= 0", name="ck_metricas_entregas_decisoes_necessarias"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -652,3 +654,6 @@ class MetricaEntrega(Base):
     defeitos: Mapped[int] = mapped_column(Integer)
     # 0 a 100: testes verdes, sem incerto nem falha de canal (regra em metricas_fila.py).
     saude: Mapped[int] = mapped_column(Integer)
+    # D32: decisões que chegaram ao Leonardo sem precisar (contam na meta) e as que precisavam (só registro).
+    decisoes_dispensaveis: Mapped[int] = mapped_column(Integer, server_default="0")
+    decisoes_necessarias: Mapped[int] = mapped_column(Integer, server_default="0")

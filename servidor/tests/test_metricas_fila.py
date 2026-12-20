@@ -42,6 +42,7 @@ def test_cinco_entregas_sinteticas_atingem_a_meta_mas_nao_valem_para_aceite(amb)
     assert (rel["entregas_piloto"], rel["entregas_base"], rel["completo"]) == (5, 5, True)
     assert rel["medias_base"]["tempo_humano_min"] == 60 and rel["medias_piloto"]["tempo_humano_min"] == 40
     assert rel["reducao"]["tempo_humano_min"] == pytest.approx(0.3333, abs=1e-4)
+    assert rel["total_piloto"] == {"decisoes_dispensaveis": 0, "decisoes_necessarias": 0}
     assert rel["reducao"]["custo_centavos"] == pytest.approx(1 - 320 / 500, abs=1e-4)
     assert rel["reducao"]["defeitos"] == pytest.approx(0.4) and rel["reducao"]["saude"] == 5
     assert rel["atinge_meta"] is True and rel["vale_para_aceite"] is False
@@ -50,21 +51,55 @@ def test_cinco_entregas_sinteticas_atingem_a_meta_mas_nao_valem_para_aceite(amb)
     assert "| tempo_humano_min | 60.0 | 40.0 | 33% |" in md
 
 
-def test_reducao_de_29_por_cento_nao_atinge(amb):
+def _piloto_com(amb, dispensaveis=(0,) * 5, necessarias=(0,) * 5, linha=(42, 300, 1, 0, 1, 85)):
+    """Grava base e piloto com as contagens de decisão por entrega e devolve o relatório."""
     piloto, base = _lotes(amb)
     _gravar(amb, base, "linha_de_base", BASE)
-    m = _gravar(amb, piloto, "piloto", [(42.6, 300, 1, 0, 1, 85)] * 5)
-    rel = m.relatorio(piloto, base)
-    assert rel["reducao"]["tempo_humano_min"] == pytest.approx(0.29) and rel["atinge_meta"] is False
+    m = M.Metricas(amb.fila.bancos, amb.relogio)
+    for i, (d, n) in enumerate(zip(dispensaveis, necessarias), 1):
+        m.registrar(M.Medida("sintetica", "piloto", piloto, f"entrega-{i}", *linha, decisoes_dispensaveis=d,
+                             decisoes_necessarias=n), autor=amb.titular)
+    return m.relatorio(piloto, base)
 
 
-@pytest.mark.parametrize("pior", [(30, 300, 1, 0, 2, 85), (30, 300, 1, 0, 0, 70)])
-def test_tempo_menor_com_mais_defeito_ou_menos_saude_nao_atinge(amb, pior):
+@pytest.mark.parametrize("dispensaveis,atinge", [((0, 0, 0, 0, 0), True), ((0, 1, 0, 0, 0), True),
+                                                 ((1, 1, 0, 0, 0), False), ((0, 0, 0, 0, 2), False)])
+def test_no_maximo_uma_dispensavel_no_total(amb, dispensaveis, atinge):
+    rel = _piloto_com(amb, dispensaveis)
+    assert rel["total_piloto"]["decisoes_dispensaveis"] == sum(dispensaveis)
+    assert rel["atinge_meta"] is atinge
+
+
+def test_necessarias_nao_contam_contra(amb):
+    rel = _piloto_com(amb, necessarias=(9, 3, 0, 7, 100))
+    assert rel["total_piloto"]["decisoes_necessarias"] == 119 and rel["atinge_meta"] is True
+    md = M.texto(rel)
+    assert "dispensáveis (total): piloto 0" in md and "necessárias (só registro): piloto 119" in md
+    assert "D32" in md
+
+
+def test_defeitos_piores_nao_atingem_mesmo_sem_dispensavel(amb):
+    rel = _piloto_com(amb, linha=(30, 300, 1, 0, 2, 85))  # base: 1 defeito em média
+    assert rel["total_piloto"]["decisoes_dispensaveis"] == 0 and rel["atinge_meta"] is False
+
+
+def test_tempo_humano_e_saude_piores_ainda_atingem(amb):
+    rel = _piloto_com(amb, linha=(90, 300, 1, 0, 1, 10))  # base: 60 min e saúde 80
+    assert rel["reducao"]["tempo_humano_min"] < 0 and rel["reducao"]["saude"] < 0
+    assert rel["atinge_meta"] is True
+
+
+def test_dispensavel_e_necessaria_da_base_nao_entram_na_meta(amb):
     piloto, base = _lotes(amb)
-    _gravar(amb, base, "linha_de_base", BASE)
-    m = _gravar(amb, piloto, "piloto", [pior] * 5)
+    m = M.Metricas(amb.fila.bancos, amb.relogio)
+    for i, linha in enumerate(BASE, 1):
+        m.registrar(M.Medida("sintetica", "linha_de_base", base, f"entrega-{i}", *linha, decisoes_dispensaveis=3,
+                             decisoes_necessarias=2), autor=amb.titular)
+    for i, linha in enumerate(PILOTO, 1):
+        m.registrar(M.Medida("sintetica", "piloto", piloto, f"entrega-{i}", *linha), autor=amb.titular)
     rel = m.relatorio(piloto, base)
-    assert rel["reducao"]["tempo_humano_min"] == pytest.approx(0.5) and rel["atinge_meta"] is False
+    assert rel["total_base"] == {"decisoes_dispensaveis": 15, "decisoes_necessarias": 10}
+    assert rel["atinge_meta"] is True
 
 
 def test_menos_de_cinco_entregas_fica_incompleto(amb):
@@ -99,6 +134,10 @@ def test_registro_idempotente_auditado_e_correcao_em_outro_lote(amb):
                                                       "confirmacao": f"Medida {a['id']} já registrada."}
     with pytest.raises(M.ErroMetrica, match="outro lote"):
         m.registrar(M.Medida("sintetica", "piloto", piloto, "entrega-1", 31, 100, 1, 0, 0, 90), autor=amb.titular)
+    for outra in (dict(decisoes_dispensaveis=1), dict(decisoes_necessarias=1)):
+        with pytest.raises(M.ErroMetrica, match="outro lote"):
+            m.registrar(M.Medida("sintetica", "piloto", piloto, "entrega-1", 30.5, 100, 1, 0, 0, 90, **outra),
+                        autor=amb.titular)
     with Session(amb.dono) as s:
         acoes = s.scalars(select(Auditoria.acao).where(Auditoria.ferramenta == M.FERRAMENTA,
                                                        Auditoria.registro_id == a["id"])).all()
@@ -108,7 +147,8 @@ def test_registro_idempotente_auditado_e_correcao_em_outro_lote(amb):
 @pytest.mark.parametrize("mudar", [
     dict(origem="real"), dict(grupo="outro"), dict(lote="com espaço"), dict(entrega=""),
     dict(tempo_humano_min=-1), dict(custo_centavos=1.5), dict(interrupcoes=True), dict(saude=101),
-    dict(defeitos="2"), dict(trabalho_id=0.5),
+    dict(defeitos="2"), dict(trabalho_id=0.5), dict(decisoes_dispensaveis=-1), dict(decisoes_necessarias=10_001),
+    dict(decisoes_dispensaveis=1.5),
 ])
 def test_medida_invalida_recusada(mudar):
     dados = dict(origem="sintetica", grupo="piloto", lote="lote-1", entrega="e-1", tempo_humano_min=10,

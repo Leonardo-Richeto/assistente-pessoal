@@ -4,7 +4,10 @@
   (medição real). Nada é apagado; corrigir = gravar em outro lote.
 - O relatório recusa misturar origens e marca o resultado sintético com o rótulo SINTETICO e
   `vale_para_aceite = False`. Medição real só existe quando alguém grava `origem="medida"` com números reais.
-- Meta: reduzir o tempo humano médio em pelo menos 30% sem piorar defeitos nem saúde médios.
+- Meta (D32, 2026-12-19): nas cinco entregas do piloto, no máximo 1 decisão DISPENSÁVEL no total (decisão que chegou
+  ao Leonardo sem precisar) e defeitos médios do piloto não piores que os da linha de base. Decisões NECESSÁRIAS só
+  são registradas e não contam contra. O Leonardo anota em cada decisão se precisava chegar a ele; a medida guarda
+  as contagens por entrega. Tempo humano, saúde, custo, interrupções e retrabalho são só informativos.
 - `contadores_da_fila` deriva da própria fila o que dá para contar (interrupções e retrabalho); tempo humano,
   custo, defeitos e saúde não são inventados: vêm de quem mede.
 """
@@ -21,8 +24,9 @@ from .modelos import (ORIGENS_METRICA, GRUPOS_METRICA, Auditoria, MetricaEntrega
 
 FERRAMENTA = "metricas_fila"
 N_ENTREGAS = 5
-META = 0.30
+MAX_DISPENSAVEIS = 1
 CAMPOS = ("tempo_humano_min", "custo_centavos", "interrupcoes", "retrabalho", "defeitos", "saude")
+DECISOES = ("decisoes_dispensaveis", "decisoes_necessarias")  # fora de CAMPOS: contam em total, não em média
 ROTULO_SINTETICO = "SINTETICO — dados de ensaio, não é medição real"
 
 
@@ -62,6 +66,8 @@ class Medida:
     defeitos: int
     saude: int
     trabalho_id: int | None = None
+    decisoes_dispensaveis: int = 0
+    decisoes_necessarias: int = 0
 
     def __post_init__(self):
         if self.origem not in ORIGENS_METRICA:
@@ -75,11 +81,16 @@ class Medida:
         for campo in ("interrupcoes", "retrabalho", "defeitos"):
             _numero(getattr(self, campo), campo, True, 10_000)
         _numero(self.saude, "saude", True, 100)
+        for campo in ("decisoes_dispensaveis", "decisoes_necessarias"):
+            _numero(getattr(self, campo), campo, True, 10_000)
         if self.trabalho_id is not None:
             _numero(self.trabalho_id, "trabalho_id", True, 2**31 - 1)
 
     def valores(self) -> dict:
         return {c: getattr(self, c) for c in CAMPOS}
+
+    def decisoes(self) -> dict:
+        return {c: getattr(self, c) for c in DECISOES}
 
 
 class Metricas:
@@ -94,11 +105,11 @@ class Metricas:
                 MetricaEntrega.lote == m.lote, MetricaEntrega.entrega == m.entrega)).first()
             if antiga is not None:
                 if (antiga.origem, antiga.grupo, antiga.trabalho_id, self._valores(antiga)) != (
-                        m.origem, m.grupo, m.trabalho_id, m.valores()):
+                        m.origem, m.grupo, m.trabalho_id, {**m.valores(), **m.decisoes()}):
                     raise ErroMetrica("essa entrega já tem outra medida neste lote; grave a correção em outro lote")
                 return {"id": antiga.id, "repetido": True, "confirmacao": f"Medida {antiga.id} já registrada."}
             linha = MetricaEntrega(criado_em=self._agora(), origem=m.origem, grupo=m.grupo, lote=m.lote,
-                                   entrega=m.entrega, trabalho_id=m.trabalho_id, **m.valores())
+                                   entrega=m.entrega, trabalho_id=m.trabalho_id, **m.valores(), **m.decisoes())
             s.add(linha)
             s.flush()
             s.add(Auditoria(ferramenta=FERRAMENTA, tabela="metricas_entregas", registro_id=linha.id, acao="criar",
@@ -110,7 +121,7 @@ class Metricas:
 
     @staticmethod
     def _valores(linha: MetricaEntrega) -> dict:
-        return {c: getattr(linha, c) for c in CAMPOS}
+        return {c: getattr(linha, c) for c in CAMPOS + DECISOES}
 
     def contadores_da_fila(self, trabalho_id: int) -> dict:
         """O que a fila já sabe contar: perguntas e pausas (interrupções) e voltas além da primeira (retrabalho)."""
@@ -128,9 +139,9 @@ class Metricas:
             return list(s.scalars(select(MetricaEntrega).where(
                 MetricaEntrega.lote == _nome(lote, "lote")).order_by(MetricaEntrega.id)))
 
-    def relatorio(self, lote_piloto: str, lote_base: str, meta: float = META) -> dict:
+    def relatorio(self, lote_piloto: str, lote_base: str) -> dict:
         """Compara as cinco entregas do piloto com a linha de base. Recusa lote vazio, grupo errado ou origens
-        misturadas. Redução positiva = melhorou."""
+        misturadas. Redução positiva = melhorou (informativa). Meta D32: ver o docstring do módulo."""
         piloto, base = self._lote(lote_piloto), self._lote(lote_base)
         if not base:
             raise ErroMetrica("linha de base vazia")
@@ -143,27 +154,32 @@ class Metricas:
         completo = len(piloto) == N_ENTREGAS
         medias_base = _medias(base)
         medias_piloto = _medias(piloto) if piloto else None
+        total_base, total_piloto = _totais(base), _totais(piloto)
         reducao = None
         atinge = False
         if medias_piloto:
             reducao = {c: _reducao(medias_base[c], medias_piloto[c]) for c in CAMPOS if c != "saude"}
             reducao["saude"] = round(medias_piloto["saude"] - medias_base["saude"], 2)  # pontos; positivo = melhor
-            atinge = (completo and reducao["tempo_humano_min"] is not None and reducao["tempo_humano_min"] >= meta
-                      and medias_piloto["defeitos"] <= medias_base["defeitos"]
-                      and medias_piloto["saude"] >= medias_base["saude"])
+            atinge = (completo and total_piloto["decisoes_dispensaveis"] <= MAX_DISPENSAVEIS
+                      and medias_piloto["defeitos"] <= medias_base["defeitos"])
         return {
             "origem": origem,
             "rotulo": ROTULO_SINTETICO if origem == "sintetica" else "medição real",
             "lote_piloto": lote_piloto, "lote_base": lote_base,
             "entregas_piloto": len(piloto), "entregas_base": len(base), "completo": completo,
             "medias_base": medias_base, "medias_piloto": medias_piloto, "reducao": reducao,
-            "meta": meta, "atinge_meta": atinge,
+            "max_dispensaveis": MAX_DISPENSAVEIS, "total_base": total_base, "total_piloto": total_piloto,
+            "atinge_meta": atinge,
             "vale_para_aceite": atinge and origem == "medida",
         }
 
 
 def _medias(linhas: list[MetricaEntrega]) -> dict:
     return {c: round(sum(getattr(m, c) for m in linhas) / len(linhas), 2) for c in CAMPOS}
+
+
+def _totais(linhas: list[MetricaEntrega]) -> dict:
+    return {c: sum(getattr(m, c) for m in linhas) for c in DECISOES}
 
 
 def _reducao(base: float, piloto: float) -> float | None:
@@ -184,7 +200,14 @@ def texto(rel: dict) -> str:
             fmt = "—" if r is None else (f"{r:+.2f} pontos" if c == "saude" else f"{r:.0%}")
             linhas.append(f"| {c} | {rel['medias_base'][c]} | {rel['medias_piloto'][c]} | {fmt} |")
         linhas.append("")
-    linhas.append(f"Meta: tempo humano {rel['meta']:.0%} menor sem piorar defeitos nem saúde. "
+    tp, tb = rel["total_piloto"], rel["total_base"]
+    linhas.append(f"Decisões dispensáveis (total): piloto {tp['decisoes_dispensaveis']}, linha de base "
+                  f"{tb['decisoes_dispensaveis']}. Decisões necessárias (só registro): piloto "
+                  f"{tp['decisoes_necessarias']}, linha de base {tb['decisoes_necessarias']}.")
+    linhas.append("Tempo humano, saúde, custo, interrupções e retrabalho são só informativos.")
+    linhas.append("")
+    linhas.append(f"Meta (D32): nas {N_ENTREGAS} entregas do piloto, no máximo {rel['max_dispensaveis']} decisão "
+                  f"dispensável no total e defeitos médios não piores que a linha de base. "
                   f"Atingida: {'sim' if rel['atinge_meta'] else 'não'}. "
                   f"Vale para aceite: {'sim' if rel['vale_para_aceite'] else 'não'}.")
     return "\n".join(linhas) + "\n"
