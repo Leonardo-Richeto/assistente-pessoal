@@ -439,6 +439,36 @@ def test_p7_vm_reinicia_no_meio_da_preparacao_reconcilia_e_segue(p7):
     assert p7.mac().passo() == "concluido"
 
 
+def test_p7_estado_local_de_outro_banco_com_o_mesmo_id_e_arquivado_sem_apagar(p7):
+    """2026-12-20, produção: a VM guardava o trabalho 1 do piloto (mesmo id e geração, já devolvido, outro plano).
+    O executor reaproveitou pasta e volta antigas; a porta recusou com artefato_divergente. Agora arquiva e refaz."""
+    amb = p7.amb
+    tid = p7.enfileirar()
+    assert p7.mac().passo() == "enviado"
+    g = amb.fila.consultar_trabalho(tid)["geracao"] + 1  # a reserva da VM sobe a geração
+    tarefa = f"fila-{tid}-g{g}"
+    estado = r.ROOT / ".fila"
+    estado.mkdir(mode=0o700)
+    velho = {"trabalho_id": tid, "geracao": g, "fase": "devolvido", "tarefa": tarefa,
+             "reserva": {"plano": {"sha256": "0" * 64}, "base_git": "1" * 40}}
+    (estado / f"{tid}.json").write_text(json.dumps(velho))
+    (estado / f"{tid}-volta.gz").write_bytes(b"volta do piloto")
+    (r.ROOT / tarefa).mkdir()
+    (r.ROOT / tarefa / "execucao.json").write_text("{}")
+    (p7.home / "trabalhos" / tarefa).mkdir(parents=True)
+
+    vm = p7.vm()
+    assert vm.ciclo() == "iniciado"
+    assert vm.ciclo() == "devolvido", _motivo(p7, tid)
+    assert p7.mac().passo() == "concluido"
+    antigos = list((estado / "antigos").iterdir())
+    assert len(antigos) == 1
+    nomes = sorted(p.name for p in antigos[0].iterdir())
+    assert any(n.endswith(f"-{tid}.json") for n in nomes) and any(n.endswith(f"-{tid}-volta.gz") for n in nomes)
+    assert sum(n.endswith(f"-{tarefa}") for n in nomes) == 2, nomes  # pasta da tarefa e cópia de trabalho, só movidas
+    assert json.loads(next(p for p in antigos[0].iterdir() if p.name.endswith(".json")).read_text()) == velho
+
+
 def test_repetir_trata_indisponivel_como_transitorio():
     from canal import repetir
     respostas = [ErroCanal("indisponivel", "banco fora"), ErroCanal("indisponivel", "banco fora"), "ok"]

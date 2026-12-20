@@ -196,8 +196,12 @@ class Executor:
              "tarefa": f"fila-{reserva['trabalho_id']}-g{reserva['geracao']}", "reserva": reserva}
         if self._arquivo(e["trabalho_id"]).exists():
             anterior = json.loads(self._arquivo(e["trabalho_id"]).read_text())
-            if anterior.get("geracao") == e["geracao"]:
+            if self._mesma_reserva(anterior, e):
                 e = anterior
+            else:
+                self._arquivar(e)
+        elif r.pasta(e["tarefa"]).exists() or (r.HOME / "trabalhos" / e["tarefa"]).exists():
+            self._arquivar(e)
         self._salvar(e)
         try:
             return self._preparar(e)
@@ -215,6 +219,27 @@ class Executor:
                              motivo="Executor da VM segue vivo; preparação interrompida")
                 return "reconciliado"
             raise
+
+    @staticmethod
+    def _mesma_reserva(anterior: dict, nova: dict) -> bool:
+        """Só retoma estado local da mesma geração, ainda aberto, do mesmo plano e base. Outro banco (piloto) ou
+        estado encerrado reaproveitaria pasta e volta antigas (2026-12-20: trabalho 1 em produção)."""
+        a, n = anterior.get("reserva") or {}, nova["reserva"]
+        return (anterior.get("geracao") == nova["geracao"]
+                and anterior.get("fase") not in ("devolvido", "falhou", "perdido")
+                and (a.get("plano") or {}).get("sha256") == n["plano"]["sha256"]
+                and a.get("base_git") == n["base_git"])
+
+    def _arquivar(self, e: dict) -> None:
+        """Tira do caminho (sem apagar) estado, artefatos e pastas locais de outro trabalho com o mesmo id."""
+        tid = int(e["trabalho_id"])
+        destino = self.estado_dir / "antigos" / f"{tid}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        destino.mkdir(parents=True, mode=0o700)
+        alvos = [self._arquivo(tid), *self.estado_dir.glob(f"{tid}-*")]
+        alvos += [r.pasta(e["tarefa"]), r.HOME / "trabalhos" / e["tarefa"]]
+        for i, p in enumerate(alvos):
+            if p.exists() and p != destino:
+                shutil.move(str(p), str(destino / f"{i}-{p.parent.name}-{p.name}"))
 
     def _preparar(self, e: dict) -> str:
         reserva, tid, g = e["reserva"], e["trabalho_id"], e["geracao"]
