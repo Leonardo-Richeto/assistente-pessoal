@@ -425,6 +425,13 @@ hábitos marcar (3 a 5).
 - [x] P9 simulado — revisão independente seletiva, cota e troca de provedor com autorização (sem troca real).
 - [x] P10 em código — métricas de cinco entregas contra a linha de base, validadas só com dados sintéticos. A meta segue a D32 (2026-12-19) desde 2026-12-20: no máximo 1 decisão dispensável nas cinco entregas e defeitos não piores; tempo humano e saúde só informativos.
 - [ ] P10 real — medir a linha de base e as cinco entregas reais (`origem="medida"`).
+- [x] P11.1 (Leonardo, 2026-12-22: qualquer projeto) Servidor e porta aceitam os projetos de `FILA_PROJETOS`:
+  `enfileirar_plano(projeto=...)`, consultas e controles nos projetos cadastrados, `reservar(projeto=...)` na porta.
+- [ ] P11.2 Perfil por projeto no integrador do i7 e no executor da VM (base em `/srv/assistente/fila-base/<projeto>`,
+  comando de teste da VM, aceite do i7, `.env` fictício). Hoje `retomada.py` e `integrador.sh` só conhecem o agente
+  WhatsApp. Fazer junto com o primeiro projeto novo no i7.
+- [ ] P11.3 Projetos do Mac e do PC do trabalho no i7 (depois da viagem): repo Git de cada um no i7, perfil (P11.2) e
+  nome em `FILA_PROJETOS`. Pasta sem Git ganha repo antes.
 
 ## Sempre que surgir um dado novo
 Seguir "Dado novo" no `README.md`: modelo → migração revisada → ferramentas `registrar_*`/`consultar_*` → testes.

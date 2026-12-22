@@ -1,6 +1,7 @@
 """Configuração lida do ambiente (.env)."""
 
 import ipaddress
+import re
 from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -81,6 +82,8 @@ class Config(BaseSettings):
     # Pausar, retomar, cancelar e responder pendência pela MCP (controle_fila.py). Desligado por padrão.
     fila_controlar: bool = False
     fila_titular: str = ""  # Conta autenticada autorizada na instância pessoal (Ficha 24).
+    # Projetos que a fila aceita (Ficha 24, Leonardo 2026-12-22: qualquer projeto cadastrado). Vírgula separa.
+    fila_projetos: list[str] = ["agente-whatsapp"]
 
     fuso: str = "America/Sao_Paulo"
 
@@ -90,6 +93,18 @@ class Config(BaseSettings):
         if isinstance(v, str):
             return [x.strip().lower() for x in v.split(",") if x.strip()]
         return [x.lower() for x in v]
+
+    @field_validator("fila_projetos", mode="before")
+    @classmethod
+    def _separar_projetos(cls, v):
+        if isinstance(v, str):
+            v = [x.strip() for x in v.split(",") if x.strip()]
+        for nome in v:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}", nome):
+                raise ValueError(f"FILA_PROJETOS: nome inválido ({nome!r}).")
+        if not v or len(set(v)) != len(v):
+            raise ValueError("FILA_PROJETOS vazio ou com nome repetido.")
+        return list(v)
 
     @field_validator("auth_redirects_permitidos", mode="before")
     @classmethod

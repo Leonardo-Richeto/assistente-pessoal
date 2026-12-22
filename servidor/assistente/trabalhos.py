@@ -349,8 +349,8 @@ def _artefato(a: TrabalhoArtefato, repetido: bool = False) -> dict:
 class _Filtro:
     """Limites da máquina na reserva: projeto, teto e piso de permissões, só trabalho passado a ela."""
 
-    def __init__(self, projeto: str | None = None, teto: set[str] | None = None, piso: set[str] | None = None,
-                 apenas_passagem: bool = False):
+    def __init__(self, projeto: tuple[str, ...] | None = None, teto: set[str] | None = None,
+                 piso: set[str] | None = None, apenas_passagem: bool = False):
         self.projeto, self.teto, self.piso, self.apenas_passagem = projeto, teto, piso or set(), apenas_passagem
 
     def cabe(self, permissoes) -> bool:
@@ -563,7 +563,7 @@ class Fila:
     # -- reserva -----------------------------------------------------
 
     @staticmethod
-    def _elegiveis(titular: str | None, executor: str | None = None, projeto: str | None = None,
+    def _elegiveis(titular: str | None, executor: str | None = None, projeto: tuple[str, ...] | None = None,
                    apenas_passagem: bool = False):
         """Pendentes sem dependência aberta, sem pausa ativa e sem passagem para outra máquina, na ordem da fila
         (prioridade maior primeiro, depois o mais antigo)."""
@@ -583,11 +583,11 @@ class Fila:
         if titular is not None:
             consulta = consulta.where(Trabalho.titular == titular)
         if projeto is not None:
-            consulta = consulta.where(Trabalho.projeto == projeto)
+            consulta = consulta.where(Trabalho.projeto.in_(projeto))
         return consulta.order_by(Trabalho.prioridade.desc(), Trabalho.id)
 
     def reservar(self, executor: str, *, trabalho_id: int | None = None, titular: str | None = None,
-                 projeto: str | None = None, permitidas: Iterable[str] | None = None,
+                 projeto: str | Iterable[str] | None = None, permitidas: Iterable[str] | None = None,
                  obrigatorias: Iterable[str] = (), apenas_passagem: bool = False) -> dict | None:
         """Reserva o próximo trabalho (ou o `trabalho_id` pedido) para o executor e sobe a geração.
 
@@ -600,8 +600,10 @@ class Fila:
         executor = _conferir(executor, _IDENTIDADE, "executor")
         if titular is not None:
             titular = _conferir(titular, _IDENTIDADE, "titular")
-        if projeto is not None:
-            projeto = _conferir(projeto, _NOME, "projeto")
+        if projeto is not None:  # um nome ou vários (a porta reserva em qualquer projeto da configuração)
+            projeto = tuple(_conferir(p, _NOME, "projeto") for p in ([projeto] if isinstance(projeto, str) else projeto))
+            if not projeto:
+                raise DadoInvalido("Informe ao menos um projeto.")
         if trabalho_id is not None:
             trabalho_id = _inteiro(trabalho_id, "trabalho_id", 1)
         teto = None if permitidas is None else set(_permissoes(permitidas, "permitidas"))
@@ -646,7 +648,7 @@ class Fila:
             p_aberta = self._passagem_aberta(s, t.id)
             if p_aberta is not None and p_aberta.destino != executor:
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} foi passado a outra máquina.")
-            if filtro.projeto is not None and t.projeto != filtro.projeto:
+            if filtro.projeto is not None and t.projeto not in filtro.projeto:
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} é de outro projeto.")
             if filtro.apenas_passagem and p_aberta is None:
                 raise ReservaIndisponivel(f"Trabalho {trabalho_id} não foi passado a esta máquina.")

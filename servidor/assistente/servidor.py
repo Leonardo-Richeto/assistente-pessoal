@@ -213,13 +213,13 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA,
                                       auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7 | ESCRITAS_FILA, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     if titular:
-        registrar_consultas(app, bancos, titular)
+        registrar_consultas(app, bancos, titular, cfg.fila_projetos)
         if cfg.fila_enfileirar:
             from .enfileiramento import registrar_enfileiramento
-            registrar_enfileiramento(app, bancos, titular)
+            registrar_enfileiramento(app, bancos, titular, cfg.fila_projetos)
         if cfg.fila_controlar:
             from .controle_fila import registrar_controles
-            registrar_controles(app, bancos, titular)
+            registrar_controles(app, bancos, titular, cfg.fila_projetos)
     # Ordem (FastMCP 4.1.0 monta a cadeia com o primeiro middleware registrado por fora):
     #   RegistroChamadas → AcessoFila (opcional) → BarreiraSegredo → TravaEscritaVault → CommitPorEscrita → ferramenta.
     # Toda recusa de dentro aparece no registro (`chamadas` com `erro`; nas escritas do vault, também `escrever` e

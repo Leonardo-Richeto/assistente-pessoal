@@ -328,7 +328,7 @@ class SaudeEcg(_Saude, Base):
 # Nada é apagado (migração 0009: gatilhos recusam DELETE, e UPDATE onde a linha é imutável).
 
 ESTADOS_TRABALHO = ("pendente", "reservado", "aguardando_decisao", "incerto", "concluido", "falhou", "cancelado")
-PROJETO_FILA = "agente-whatsapp"
+PROJETO_FILA = "agente-whatsapp"  # primeiro projeto e padrão de FILA_PROJETOS
 MOTIVO_SUBSTITUIDO = "Plano substituído por nova versão"
 AUDITORIA_FILA = "fila_trabalhos"  # ferramenta nos registros internos do contrato
 ESTADOS_FINAIS = ("concluido", "falhou", "cancelado")

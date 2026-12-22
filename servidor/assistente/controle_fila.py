@@ -2,7 +2,7 @@
 
 - Só aparecem com FILA_CONTROLAR=true, na instância pessoal, para a conta de FILA_TITULAR (o middleware AcessoFila
   esconde e recusa para qualquer outra identidade e audita sucesso e recusa, sem copiar argumentos).
-- Projeto fixo (agente-whatsapp). Um ID fora do titular ou do projeto recebe a mesma resposta de um inexistente.
+- Projetos de FILA_PROJETOS. Um ID fora do titular ou dos projetos recebe a mesma resposta de um inexistente.
 - Pausar vale no próximo ponto seguro do executor e é reversível (retomar). Retomar responde à pergunta da pausa.
 - Responder pendência: uso único, preso a trabalho, versão do plano e geração mostrados em `consultar_pendencias`.
 - Sem formulário MCP (Leonardo, 2026-12-20): o Claude confirma a intenção na conversa, no máximo uma vez; pedido
@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from .db import Bancos
 from .fila_mcp import RecusaFila, conta_da_sessao
-from .modelos import PROJETO_FILA as PROJETO
+from .modelos import PROJETO_FILA
 from .modelos import Trabalho, TrabalhoDecisao, TrabalhoPausa
 from .trabalhos import ErroFila, Fila
 
@@ -32,8 +32,9 @@ IRREVERSIVEL = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempot
 Id = Annotated[int, Field(ge=1, le=2147483647, strict=True, description="ID do trabalho na fila.")]
 
 
-def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
+def registrar_controles(app: FastMCP, bancos: Bancos, titular: str, projetos=(PROJETO_FILA,)) -> None:
     fila = Fila(bancos)
+    projetos = tuple(projetos)
 
     def sessao():
         if conta_da_sessao() != titular:
@@ -42,7 +43,7 @@ def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
     def do_escopo(trabalho_id: int) -> Trabalho:
         with bancos.leitura() as s:
             t = s.scalar(select(Trabalho).where(Trabalho.id == trabalho_id, Trabalho.titular == titular,
-                                                Trabalho.projeto == PROJETO))
+                                                Trabalho.projeto.in_(projetos)))
         if t is None:
             raise RecusaFila("fora_do_escopo", "Trabalho indisponível.")
         return t
@@ -55,7 +56,7 @@ def registrar_controles(app: FastMCP, bancos: Bancos, titular: str) -> None:
 
     @app.tool(annotations=REVERSIVEL)
     async def pausar_trabalho(trabalho_id: Id) -> dict:
-        """Pausa um trabalho seu do agente WhatsApp no próximo ponto seguro. Desfaz com retomar_trabalho."""
+        """Pausa um trabalho seu da fila no próximo ponto seguro. Desfaz com retomar_trabalho."""
         sessao()
         await anyio.to_thread.run_sync(do_escopo, trabalho_id)
         r = await rodar(fila.pedir_pausa, trabalho_id, titular)

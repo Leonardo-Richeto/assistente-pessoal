@@ -273,3 +273,35 @@ async def test_rollback(amb, monkeypatch):
         with pytest.raises(ToolError):
             await c.call_tool(TOOL, PEDIDO)
     sem_pedido(amb)
+
+
+# Vários projetos (Ficha 24, Leonardo 2026-12-22): a fila aceita qualquer projeto de FILA_PROJETOS.
+async def test_varios_projetos_enfileira_lista_e_controla_so_os_cadastrados(amb):
+    cfg = {"fila_projetos": ["agente-whatsapp", "curriculo"], "fila_controlar": True}
+    criar(amb.fila, "fora", projeto="nao-cadastrado")
+    async with Client(app_escrita(amb, **cfg)) as c:
+        t = next(t for t in await c.list_tools() if t.name == TOOL)
+        assert "curriculo" in t.input_schema["properties"]["projeto"]["description"]
+        a = (await c.call_tool(TOOL, PEDIDO)).data  # sem projeto: o primeiro da lista
+        b = (await c.call_tool(TOOL, PEDIDO | {"projeto": "curriculo"})).data  # mesmo plano, outro projeto
+        assert (a["projeto"], b["projeto"]) == ("agente-whatsapp", "curriculo") and a["id"] != b["id"]
+        assert (await c.call_tool(TOOL, PEDIDO | {"projeto": "curriculo"})).data["id"] == b["id"]  # repetido
+        itens = (await c.call_tool("consultar_fila", {})).data["itens"]
+        assert {(i["id"], i["projeto"]) for i in itens} == {(a["id"], "agente-whatsapp"), (b["id"], "curriculo")}
+        assert (await c.call_tool("consultar_entrega", {"trabalho_id": b["id"]})).data["plano"] == "piloto"
+        assert (await c.call_tool("pausar_trabalho", {"trabalho_id": b["id"]})).data["trabalho_id"] == b["id"]
+        with pytest.raises(ToolError, match="fora da fila"):
+            await c.call_tool(TOOL, PEDIDO | {"projeto": "nao-cadastrado"})
+        with pytest.raises(ToolError):  # existe no banco, mas o projeto não está na lista: parece inexistente
+            await c.call_tool("consultar_entrega", {"trabalho_id": 1})
+
+
+@pytest.mark.parametrize("valor", ["", "a b", "x,x", "../etc"])
+def test_fila_projetos_invalido_nao_sobe(amb, valor):
+    with pytest.raises(ValueError):
+        amb.cfg.model_validate(amb.cfg.model_dump() | {"fila_projetos": valor})
+
+
+def test_fila_projetos_le_lista_com_virgula(amb):
+    cfg = amb.cfg.model_validate(amb.cfg.model_dump() | {"fila_projetos": "agente-whatsapp, assistente-pessoal"})
+    assert cfg.fila_projetos == ["agente-whatsapp", "assistente-pessoal"]

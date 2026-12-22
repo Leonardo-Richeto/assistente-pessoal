@@ -5,8 +5,8 @@ Regras (Ficha 24, "Executar e renovar"):
   sem rota para o host), ou uma linha por conexão SSH com `command=` forçado (`stdio --maquina`).
 - Máquina autenticada pelo token dela (comparação em tempo constante). A identidade vem do token, nunca do pedido;
   no modo `stdio`, o token tem de ser da máquina fixada no `authorized_keys`.
-- Ações tipadas e fixas (`ACOES`); nada de comando livre nem SQL. Titular e projeto são fixos na configuração; um
-  trabalho fora deles parece inexistente.
+- Ações tipadas e fixas (`ACOES`); nada de comando livre nem SQL. Titular e projetos (FILA_PROJETOS) são fixos na
+  configuração; um trabalho fora deles parece inexistente. `reservar` pode restringir a um projeto da lista.
 - Permissões: a máquina só reserva trabalho cujas permissões cabem no papel dela e incluem o que ela não consegue
   desligar (a VM sempre lê, edita e testa: plano com menos que isso é recusado). `criar_commit` nunca cabe.
 - Limites: tamanho do pedido e do artefato, artefatos por trabalho, reservas simultâneas por máquina, prazo de leitura.
@@ -91,12 +91,12 @@ class ConfigPorta:
     maquinas: dict[str, Maquina]
     artefatos: Path
     max_reservas: int = 1
-    projeto: str = PROJETO_FILA
+    projetos: tuple[str, ...] = (PROJETO_FILA,)
 
     @classmethod
     def do_ambiente(cls, env=os.environ) -> "ConfigPorta":
         """PORTA_FILA_ATIVA=true, FILA_TITULAR, PORTA_FILA_MAQUINAS='vm-dev=executor:<token>,mac=integrador:<token>',
-        PORTA_FILA_ARTEFATOS. Qualquer falta: não sobe."""
+        PORTA_FILA_ARTEFATOS e FILA_PROJETOS (opcional, vírgula; padrão o agente WhatsApp). Qualquer falta: não sobe."""
         if env.get("PORTA_FILA_ATIVA", "false").lower() != "true":
             raise SystemExit("Porta da fila desligada (PORTA_FILA_ATIVA diferente de true).")
         titular = env.get("FILA_TITULAR", "").strip().lower()
@@ -106,7 +106,10 @@ class ConfigPorta:
         pasta = env.get("PORTA_FILA_ARTEFATOS", "")
         if not pasta:
             raise SystemExit("Falta PORTA_FILA_ARTEFATOS.")
-        return cls(titular, maquinas, Path(pasta), int(env.get("PORTA_FILA_MAX_RESERVAS", "1")))
+        projetos = tuple(x.strip() for x in env.get("FILA_PROJETOS", PROJETO_FILA).split(",") if x.strip())
+        if not projetos or len(set(projetos)) != len(projetos) or not all(T._NOME.fullmatch(x) for x in projetos):
+            raise SystemExit("FILA_PROJETOS inválida: nomes separados por vírgula, sem repetir.")
+        return cls(titular, maquinas, Path(pasta), int(env.get("PORTA_FILA_MAX_RESERVAS", "1")), projetos)
 
 
 def interpretar_maquinas(texto: str) -> dict[str, Maquina]:
@@ -137,6 +140,10 @@ class _Pedido(BaseModel):
 
 class Vazio(_Pedido):
     pass
+
+
+class Reserva(_Pedido):
+    projeto: Annotated[str, Field(max_length=120)] | None = None  # só este projeto; sem ele, qualquer da lista
 
 
 class DoTrabalho(_Pedido):
@@ -190,7 +197,7 @@ class Motivo(ComReserva):
 
 
 ACOES: dict[str, type[_Pedido]] = {
-    "reservar": Vazio, "renovar": ComReserva, "evento": Evento, "pedir_decisao": Pergunta,
+    "reservar": Reserva, "renovar": ComReserva, "evento": Evento, "pedir_decisao": Pergunta,
     "aplicar_pausa": Pausa, "associar_sessao": Sessao, "enviar_artefato": EnvioArtefato,
     "obter_artefato": PedidoArtefato, "transferir": Passagem, "concluir": Conclusao, "falhar": Motivo,
     "reconciliar": Motivo, "estado": DoTrabalho, "minhas_reservas": Vazio,
@@ -268,23 +275,23 @@ class Porta:
         with self.bancos.escrita.begin() as s:
             s.add(Auditoria(ferramenta=FERRAMENTA, tabela="trabalhos", registro_id=trabalho_id, acao=resultado,
                             autor=maquina.nome if maquina else "desconhecido",
-                            dados={"acao": acao, "motivo": motivo, "projeto": self.cfg.projeto}))
+                            dados={"acao": acao, "motivo": motivo, "projetos": list(self.cfg.projetos)}))
 
     # -- escopo ------------------------------------------------------
 
     def _do_escopo(self, trabalho_id: int) -> Trabalho:
         with self.bancos.leitura() as s:
             t = s.get(Trabalho, trabalho_id)
-            if t is None or t.titular != self.cfg.titular or t.projeto != self.cfg.projeto:
+            if t is None or t.titular != self.cfg.titular or t.projeto not in self.cfg.projetos:
                 raise Recusa("nao_encontrado", f"Trabalho {trabalho_id} não existe.")
             return t
 
     def _reservas_da_maquina(self, maquina: Maquina) -> int:
         with self.bancos.leitura() as s:
-            # A porta só reserva no escopo dela (titular e projeto fixos), então só esse escopo conta.
+            # A porta só reserva no escopo dela (titular e projetos fixos), então só esse escopo conta.
             return s.scalar(select(func.count(Trabalho.id)).where(
                 Trabalho.reservado_por == maquina.nome, Trabalho.titular == self.cfg.titular,
-                Trabalho.projeto == self.cfg.projeto,
+                Trabalho.projeto.in_(self.cfg.projetos),
                 Trabalho.estado.in_(("reservado", "aguardando_decisao", "incerto"))))
 
     def _arquivo(self, sha: str) -> Path:
@@ -292,10 +299,13 @@ class Porta:
 
     # -- ações -------------------------------------------------------
 
-    def _reservar(self, m: Maquina, d: Vazio):
+    def _reservar(self, m: Maquina, d: Reserva):
+        if d.projeto is not None and d.projeto not in self.cfg.projetos:
+            raise Recusa("projeto_fora", "Projeto fora da fila.")
         if self._reservas_da_maquina(m) >= self.cfg.max_reservas:
             raise Recusa("limite_concorrencia", "A máquina já segura o máximo de reservas. Termine ou passe antes.")
-        return self.fila.reservar(m.nome, titular=self.cfg.titular, projeto=self.cfg.projeto,
+        projetos = (d.projeto,) if d.projeto else self.cfg.projetos
+        return self.fila.reservar(m.nome, titular=self.cfg.titular, projeto=projetos,
                                   permitidas=m.permitidas, obrigatorias=m.obrigatorias,
                                   apenas_passagem=m.apenas_passagem)
 
@@ -392,9 +402,9 @@ class Porta:
         return self.fila.reconciliar(d.trabalho_id, d.geracao, m.nome, "retomar", d.motivo)
 
     def _minhas_reservas(self, m, d: Vazio):
-        # Recuperação: a resposta do `reservar` se perdeu ou a máquina reiniciou. Só as do titular e do projeto.
+        # Recuperação: a resposta do `reservar` se perdeu ou a máquina reiniciou. Só as do titular e dos projetos.
         return [r for r in self.fila.reserva_vigente(m.nome)
-                if r["titular"] == self.cfg.titular and r["projeto"] == self.cfg.projeto]
+                if r["titular"] == self.cfg.titular and r["projeto"] in self.cfg.projetos]
 
     def _estado(self, m, d: DoTrabalho):
         t = self._do_escopo(d.trabalho_id)

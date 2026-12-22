@@ -256,3 +256,40 @@ def test_token_do_cliente_exige_arquivo_privado(tmp_path):
         ler_token(arquivo)
     arquivo.chmod(0o600)
     assert ler_token(arquivo) == "t" * 40
+
+
+# ---------------------------------------------------------------- vários projetos (Ficha 24, 2026-12-22)
+
+
+def test_porta_reserva_em_qualquer_projeto_da_lista_ou_so_no_pedido(amb, tmp_path):
+    cfg = P.ConfigPorta(amb.titular, P.interpretar_maquinas(f"vm-dev=executor:{TOKEN_VM},mac=integrador:{TOKEN_MAC}"),
+                        tmp_path / "artefatos", max_reservas=3, projetos=("agente-whatsapp", "curriculo"))
+    porta = P.Porta(amb.fila.bancos, cfg, fila=amb.fila)
+    ids = {}
+    for nome in ("agente-whatsapp", "curriculo", "fora"):
+        amb.projeto = nome
+        ids[nome] = amb.pedido(plano_sintetico(amb, plano="p-" + nome)[0])["id"]
+    with pytest.raises(ErroCanal, match="projeto_fora"):
+        chamar(porta, TOKEN_MAC, "reservar", projeto="fora")
+    r = chamar(porta, TOKEN_MAC, "reservar", projeto="curriculo")
+    assert (r["trabalho_id"], r["projeto"]) == (ids["curriculo"], "curriculo")
+    r = chamar(porta, TOKEN_MAC, "reservar")
+    assert (r["trabalho_id"], r["projeto"]) == (ids["agente-whatsapp"], "agente-whatsapp")
+    assert chamar(porta, TOKEN_MAC, "reservar") is None  # o de fora da lista nunca aparece
+    assert {x["projeto"] for x in chamar(porta, TOKEN_MAC, "minhas_reservas")} == {"agente-whatsapp", "curriculo"}
+    with pytest.raises(ErroCanal, match="nao_encontrado"):
+        chamar(porta, TOKEN_MAC, "estado", trabalho_id=ids["fora"])
+
+
+@pytest.mark.parametrize("valor", ["", "a,a", "a b"])
+def test_porta_recusa_fila_projetos_invalida(valor, tmp_path):
+    env = {"PORTA_FILA_ATIVA": "true", "FILA_TITULAR": "dono@example.invalid", "PORTA_FILA_ARTEFATOS": str(tmp_path),
+           "PORTA_FILA_MAQUINAS": f"vm-dev=executor:{TOKEN_VM}", "FILA_PROJETOS": valor}
+    with pytest.raises(SystemExit):
+        P.ConfigPorta.do_ambiente(env)
+
+
+def test_porta_sem_fila_projetos_fica_no_agente_whatsapp(tmp_path):
+    env = {"PORTA_FILA_ATIVA": "true", "FILA_TITULAR": "dono@example.invalid", "PORTA_FILA_ARTEFATOS": str(tmp_path),
+           "PORTA_FILA_MAQUINAS": f"vm-dev=executor:{TOKEN_VM}"}
+    assert P.ConfigPorta.do_ambiente(env).projetos == (PROJETO_FILA,)

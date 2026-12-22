@@ -1,4 +1,4 @@
-"""Ficha 24. Controle de acesso e consultas do piloto. Não inicia o executor."""
+"""Ficha 24. Controle de acesso e consultas da fila (projetos de FILA_PROJETOS). Não inicia o executor."""
 
 from datetime import datetime, timezone
 from typing import Annotated
@@ -15,7 +15,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import registro
 from .config import Config
 from .db import Bancos
-from .modelos import PROJETO_FILA as PROJETO
+from .modelos import PROJETO_FILA
+from .modelos import PROJETO_FILA as PROJETO  # nome antigo, usado nos testes
 from .modelos import MOTIVO_SUBSTITUIDO, Auditoria, PlanoVersao, Trabalho, TrabalhoDecisao, TrabalhoEvento
 
 LEITURAS_FILA = {"consultar_fila", "consultar_entrega", "consultar_eventos", "consultar_pendencias"}
@@ -57,9 +58,10 @@ class RecusaFila(ToolError):
 
 
 class AcessoFila(Middleware):
-    def __init__(self, bancos, titular):
+    def __init__(self, bancos, titular, projetos=(PROJETO_FILA,)):
         self.bancos = bancos
         self.titular = titular
+        self.projetos = tuple(projetos)
 
     async def on_list_tools(self, context, call_next):
         ferramentas = await call_next(context)
@@ -70,7 +72,7 @@ class AcessoFila(Middleware):
     def _auditar(self, nome, autor, resultado, motivo):
         with self.bancos.escrita.begin() as s:
             linha = Auditoria(ferramenta=nome, tabela="trabalhos", autor=autor or registro.ANONIMO,
-                              acao=resultado, dados={"motivo": motivo, "projeto": PROJETO})
+                              acao=resultado, dados={"motivo": motivo, "projetos": list(self.projetos)})
             s.add(linha)
             s.flush()
             return linha.id
@@ -122,20 +124,21 @@ def _iso(valor: datetime | None) -> str | None:
 
 def _resumo(t):
     suspenso = t.motivo == MOTIVO_SUBSTITUIDO and t.estado == "pendente"
-    return {"id": t.id, "estado": "suspenso" if suspenso else t.estado,
+    return {"id": t.id, "projeto": t.projeto, "estado": "suspenso" if suspenso else t.estado,
             "prioridade": t.prioridade, "plano_versao_id": t.plano_versao_id,
             "geracao": t.geracao, "ultimo_evento": t.ultimo_evento, "atualizado_em": _iso(t.atualizado_em)}
 
 
-def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str) -> None:
+def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str, projetos=(PROJETO_FILA,)) -> None:
     """Registrar diretamente no app, sem criar aliases de montagem."""
-    app.add_middleware(AcessoFila(bancos, titular))
+    projetos = tuple(projetos)
+    app.add_middleware(AcessoFila(bancos, titular, projetos))
 
     def escopo():
         conta = conta_da_sessao()
         if conta != titular:
             raise ToolError("Operação não autorizada.")
-        return Trabalho.titular == conta, Trabalho.projeto == PROJETO
+        return Trabalho.titular == conta, Trabalho.projeto.in_(projetos)
 
     def obter(s, trabalho_id):
         t = s.scalar(select(Trabalho).where(*escopo(), Trabalho.id == trabalho_id))
@@ -145,7 +148,7 @@ def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str) -> None:
 
     @app.tool(annotations=LEITURA)
     def consultar_fila(antes_id: Cursor = 0, limite: Limite = 20) -> dict:
-        """Lista trabalhos do agente WhatsApp, mais recentes primeiro. Passe proximo em antes_id."""
+        """Lista trabalhos da fila (todos os projetos), mais recentes primeiro. Passe proximo em antes_id."""
         q = select(Trabalho).where(*escopo()).order_by(Trabalho.id.desc()).limit(limite + 1)
         if antes_id:
             q = q.where(Trabalho.id < antes_id)
@@ -158,7 +161,7 @@ def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str) -> None:
         with bancos.leitura() as s:
             t = obter(s, trabalho_id)
             plano = s.scalar(select(PlanoVersao).where(
-                PlanoVersao.id == t.plano_versao_id, PlanoVersao.titular == titular, PlanoVersao.projeto == PROJETO))
+                PlanoVersao.id == t.plano_versao_id, PlanoVersao.titular == titular, PlanoVersao.projeto.in_(projetos)))
             if plano is None:
                 raise ToolError("Trabalho indisponível.")
             evidencias = []
