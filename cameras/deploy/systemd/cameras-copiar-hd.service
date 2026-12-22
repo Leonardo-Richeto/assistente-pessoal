@@ -1,0 +1,13 @@
+[Unit]
+Description=Copia das gravacoes da camera para o HD (Ficha 18 regra 6: 15 dias no HD)
+RequiresMountsFor=/srv/backup-hd
+
+[Service]
+Type=oneshot
+# <usuario>, <app> e <cameras_home> sao trocados na instalacao (docs/IMPLANTACAO.md, "Câmera (11)", C5).
+User=<usuario>
+Environment=CAMERAS_HOME=<cameras_home>
+ExecStart=/bin/bash <app>/cameras/scripts/copiar-hd.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=50min

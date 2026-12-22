@@ -1689,9 +1689,9 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 
 ## Ficha 18 — Gravação da câmera no i7 (Frigate)
 
-- **Status:** aprovada (Leonardo, 2026-11-22: 5 dias de contínuo e 30 de pessoa; aumentar se a medida real deixar). Contínuo subiu para 6 dias (Leonardo, 2026-12-14) e desceu para 4 (Leonardo, 2026-12-16: espaço para a VM de desenvolvimento do i7; pode ir a 2 ou 3 se precisar). Proposta do Opus 5.5. Origem: pedido do Leonardo de 2026-11-22: a câmera Intelbras (app Mibo)
+- **Status:** aprovada (Leonardo, 2026-11-22: 5 dias de contínuo e 30 de pessoa; aumentar se a medida real deixar). Contínuo subiu para 6 dias (Leonardo, 2026-12-14) e desceu para 4 (Leonardo, 2026-12-16: espaço para a VM de desenvolvimento do i7; pode ir a 2 ou 3 se precisar). Desde 2026-12-22 (Leonardo): 2 dias no SSD e 15 dias no HD de 500 GB (regra 6). Proposta do Opus 5.5. Origem: pedido do Leonardo de 2026-11-22: a câmera Intelbras (app Mibo)
   não tem cartão nem plano de nuvem; gravar no i7 por algum tempo. Plano: `PLANO.md` Fase 11.
-- **Onde vive:** pasta `cameras/` (projeto Docker Compose próprio, como `fotos/`), gravações em `/srv/cameras` no SSD.
+- **Onde vive:** pasta `cameras/` (projeto Docker Compose próprio, como `fotos/`), gravações em `/srv/cameras` no SSD e cópia em `/srv/backup-hd/cameras` no HD.
 - **Câmera:** Intelbras iM5 SC, na frente de casa, apontada para o portão e a rua (Leonardo, 2026-11-22).
 - **Verificado em 2026-11-22:** a câmera entrega RTSP na rede de casa: H.264 1920×1080 com áudio AAC (`ffprobe` no Mac).
 
@@ -1700,12 +1700,16 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 1. **Ferramenta:** Frigate, com o go2rtc embutido. O i7 abre duas sessões com a câmera (stream principal e
    secundário) e repassa às telas do painel.
 2. **O app Mibo continua funcionando.** O i7 só lê o vídeo; não muda nada na câmera.
-3. **Gravação contínua por 4 dias** (5 até 2026-12-14; 6 até 2026-12-16) e **trechos com pessoa por 30 dias**, no SSD (~62 GB, a ~15,5 GB por dia medidos em 2026-12-10 a 12). Depois disso, o Frigate apaga sozinho.
+3. **Gravação contínua por 2 dias no SSD** (5 até 2026-12-14; 6 até 2026-12-16; 4 até 2026-12-22) e **trechos com pessoa por 30 dias**, no SSD (~31 GB de contínuo, a ~15,5 GB por dia medidos em 2026-12-10 a 12). Depois disso, o Frigate apaga sozinho.
    O vídeo e o áudio são copiados como vêm da câmera, sem converter. O áudio é gravado (Leonardo, 2026-11-22).
 4. **Detecção só de pessoa**, no stream secundário (baixa resolução), na CPU ou na GPU integrada do i7.
 5. **Acesso:** painel com login na rede de casa; pelo Tailscale num passo próprio (11.4). Nada na internet, sem Funnel.
-6. **Sem backup.** A gravação é temporária; perder o SSD perde só os últimos dias.
-7. **Teto de disco:** a conferência diária avisa se `/srv/cameras` passar de 80 GB (4 dias a ~15,5 GB por dia medidos em 2026-12-14, mais os trechos com pessoa e as fotos dos eventos) ou o SSD passar de 85%.
+6. **Cópia de 15 dias no HD** (Leonardo, 2026-12-22; troca o "sem backup"). De hora em hora, `copiar-hd.sh` copia as
+   gravações do SSD para o HD de 500 GB (`/srv/backup-hd/cameras`, ~233 GB) e apaga do HD as pastas de dia com mais de 15
+   dias. Vídeo sem cifra no HD (Leonardo, 2026-12-14: privacidade não é problema). Se o HD não estiver montado, a cópia
+   recusa (não grava no SSD). O painel do Frigate só vê o SSD; para os dias do HD, `juntar.sh` monta um mp4 do intervalo.
+   Perder o HD perde só a cópia; perder o SSD perde no máximo a última hora.
+7. **Teto de disco:** a conferência diária avisa se `/srv/cameras` passar de 50 GB (2 dias a ~15,5 GB por dia, mais os trechos com pessoa e as fotos dos eventos), se o SSD passar de 85%, se o HD passar de 90%, se a cópia mais nova no HD tiver mais de 130 min ou se o HD tiver mais de 15 pastas de dia.
 8. **Senha da câmera** fica no `.env` do i7. IP e senha nunca entram no repo.
 9. **O assistente não vê as gravações nesta fase.** Alerta no WhatsApp fica para ficha própria (Fase 6).
 10. **Cabo até a câmera e IP fixo na própria câmera** (proposta, 2026-12-04; Leonardo aprovou o caminho em 2026-12-04, falta aprovar o texto).
@@ -1718,15 +1722,17 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 
 ### Exemplos
 
-- Alguém passa na frente da câmera na terça às 14:00. Na terça seguinte, o trecho contínuo já foi apagado; o trecho marcado
-  como pessoa continua por 30 dias.
+- Alguém passa na frente da câmera na terça às 14:00. Na quinta, o trecho sai do SSD e do painel, mas continua no HD
+  por 15 dias; o trecho marcado como pessoa continua no SSD por 30 dias.
+- O Leonardo quer ver o portão de 10 dias atrás, das 14:00 às 15:30: `juntar.sh <data> 14:00 15:30` monta o mp4 no HD
+  e ele copia para o Mac.
 - O Leonardo abre o painel pelo celular no Wi-Fi de casa e vê a câmera ao vivo e a linha do tempo.
 
 ### Não faz
 
 - Não manda vídeo para nuvem nenhuma.
 - Não abre o painel na internet.
-- Não guarda gravação no backup nem no HD de 500 GB.
+- Não guarda gravação nos pacotes cifrados do backup; a cópia no HD é a pasta solta `/srv/backup-hd/cameras`.
 - Não reconhece rosto nem placa.
 
 ### Cenário de teste
@@ -1735,7 +1741,9 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
 2. Uma pessoa passa na frente: aparece um evento "person" com o trecho gravado.
 3. O app Mibo continua abrindo a câmera ao vivo com o Frigate ligado.
 4. O painel abre pelo IP de casa e pelo Tailscale do i7; pela internet, não.
-5. Depois de 4 dias, a gravação contínua mais antiga some e o evento continua.
+5. Depois de 2 dias, a gravação contínua mais antiga some do SSD e o evento continua.
+6. A mesma gravação está no HD por 15 dias; no 16º dia, a pasta do dia some do HD.
+7. Com o HD desmontado, a cópia recusa e a conferência acusa.
 
 ### Decisões em aberto
 

@@ -15,7 +15,7 @@ descobrir_home() {
   ENV_FILE="$HOME_DIR/.env"
 }
 
-OBRIGATORIAS=(CAMERAS_HOME COMPOSE_PROJECT_NAME CAMERA_IP CAMERA_SENHA LIMITE_GRAVACOES_GB)
+OBRIGATORIAS=(CAMERAS_HOME COMPOSE_PROJECT_NAME CAMERA_IP CAMERA_SENHA LIMITE_GRAVACOES_GB DIAS_HD)
 
 conferir_env() {
   [ -f "$ENV_FILE" ] || falha "sem $ENV_FILE. Copie cameras/.env.example para lá e preencha."
@@ -45,6 +45,9 @@ conferir_env() {
   local gpu; gpu="$(valor_env GPU_DRI)"
   [ -z "$gpu" ] || [ -c "$gpu" ] || falha "GPU_DRI ($gpu) não existe ou não é dispositivo (no i7: /dev/dri/renderD128)."
   [[ "$(valor_env LIMITE_GRAVACOES_GB)" =~ ^[0-9]+$ ]] || falha "LIMITE_GRAVACOES_GB precisa ser um número inteiro."
+  [[ "$(valor_env DIAS_HD)" =~ ^[1-9][0-9]*$ ]] || falha "DIAS_HD precisa ser um número inteiro maior que zero."
+  local hd; hd="$(valor_env PASTA_HD)"
+  [ -z "$hd" ] || [[ "$hd" = /* ]] || falha "PASTA_HD ($hd) precisa ser caminho absoluto."
 }
 
 dc() {
@@ -68,12 +71,12 @@ criar_pastas() {
 # API interna do Frigate (porta 5000, sem login), só de dentro do container.
 api() { dc exec -T frigate curl -fsS -m 10 "http://127.0.0.1:5000/api/$1" 2>/dev/null; }
 
-# Gravação mais nova em minutos (vazio = nenhuma).
+# Gravação mais nova em minutos (vazio = nenhuma). Sem argumento: a pasta do Frigate no SSD.
 minutos_ultima_gravacao() {
   # Sem xargs: com zero arquivos, o xargs do Linux roda `ls` na pasta atual e daria uma idade falsa.
-  local t
-  t="$(find "$HOME_DIR/gravacoes/recordings" -name '*.mp4' -mmin -1440 -exec stat -c %Y {} + 2>/dev/null \
-       || find "$HOME_DIR/gravacoes/recordings" -name '*.mp4' -mmin -1440 -exec stat -f %m {} + 2>/dev/null)"
+  local t pasta="${1:-$HOME_DIR/gravacoes/recordings}"
+  t="$(find "$pasta" -name '*.mp4' -mmin -1440 -exec stat -c %Y {} + 2>/dev/null \
+       || find "$pasta" -name '*.mp4' -mmin -1440 -exec stat -f %m {} + 2>/dev/null)"
   t="$(printf '%s\n' "$t" | grep -E '^[0-9]+$' | sort -n | tail -n 1)"
   [ -n "$t" ] || return 0
   echo $(( ( $(date +%s) - t ) / 60 ))
@@ -97,4 +100,34 @@ conferir_porta() {
     ruim=1
   fi
   return "$ruim"
+}
+
+# --- Cópia para o HD (Ficha 18, regra 6) ---
+# O Frigate grava em pastas de dia em UTC (recordings/AAAA-MM-DD/HH/frente/MM.SS.mp4).
+
+# Primeiro dia (AAAA-MM-DD, UTC) que fica no HD: hoje e os <dias> - 1 anteriores. CAMERAS_HOJE troca o hoje (teste).
+dia_limite_hd() {  # <dias>
+  python3 - "$1" "${CAMERAS_HOJE:-}" <<'PY'
+import datetime, sys
+dias, hoje = int(sys.argv[1]), sys.argv[2]
+d = datetime.date.fromisoformat(hoje) if hoje else datetime.datetime.now(datetime.timezone.utc).date()
+print((d - datetime.timedelta(days=dias - 1)).isoformat())
+PY
+}
+
+# Pastas de dia (só nomes AAAA-MM-DD) dentro de <pasta>, em ordem.
+pastas_de_dia() {  # <pasta>
+  find "$1" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9]-[01][0-9]-[0-3][0-9]' -exec basename {} \; 2>/dev/null | sort
+}
+
+# A pasta do HD precisa estar noutro disco: com o HD desmontado, /srv/backup-hd vira pasta vazia no SSD e a cópia
+# encheria o SSD. CAMERAS_HD_MESMO_DISCO=1 libera só para teste.
+conferir_pasta_hd() {  # <pasta>
+  local p="$1" base d1 d2
+  base="$p"; [ -d "$base" ] || base="$(dirname "$p")"
+  [ -d "$base" ] || falha "PASTA_HD ($p): $(dirname "$p") não existe. O HD está montado?"
+  d1="$(df -P "$HOME_DIR/gravacoes" | awk 'NR==2 {print $1}')"
+  d2="$(df -P "$base" | awk 'NR==2 {print $1}')"
+  [ "$d1" != "$d2" ] || [ "${CAMERAS_HD_MESMO_DISCO:-}" = 1 ] \
+    || falha "PASTA_HD ($p) está no mesmo disco das gravações ($d1). O HD está montado?"
 }

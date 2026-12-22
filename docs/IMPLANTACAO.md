@@ -850,8 +850,8 @@ não roda durante o envio; depois, uma janela longa processa tudo. O `.zip` é b
 
 ### Câmera (11) — Frigate no i7
 
-Ficha 18: Frigate grava a câmera da frente no SSD (`/srv/cameras`), 4 dias contínuos e 30 dias dos trechos com
-pessoa, vídeo e áudio sem converter. Projeto Docker Compose próprio (`cameras/`). Painel só na porta 8971, com login
+Ficha 18: Frigate grava a câmera da frente no SSD (`/srv/cameras`), 2 dias contínuos e 30 dias dos trechos com
+pessoa, vídeo e áudio sem converter; cópia de 15 dias no HD (`/srv/backup-hd/cameras`, C5). Projeto Docker Compose próprio (`cameras/`). Painel só na porta 8971, com login
 e HTTPS de certificado próprio, no loopback e no IP de casa do i7. **Antes:** IP da câmera reservado no DHCP do
 roteador (o MAC da interface em uso) e ~1,5 GB livres para a imagem.
 
@@ -895,6 +895,23 @@ A senha da câmera vai no `.env` já no formato de URL (`#` vira `%23`). IP e se
       sudo systemctl start cameras-conferir.service && journalctl -u cameras-conferir -n 5 --no-pager
       ```
 - [x] C4. (2026-11-22: ~1 GB de RAM; CPU 91% de um núcleo → 53% com a GPU no detector) Medir a RAM e a CPU (`docker stats --no-stream`) e anotar no PLANO (11.2).
+- [x] C5. (2026-12-22) Cópia de 15 dias no HD (Ficha 18, regra 6). **Ordem:** primeira cópia antes de baixar o SSD
+      para 2 dias, para nenhum dia sumir sem estar no HD.
+      ```bash
+      cd /srv/assistente/app && git pull
+      printf 'PASTA_HD=/srv/backup-hd/cameras\nDIAS_HD=15\n' >> /srv/cameras/.env
+      sed -i 's/^LIMITE_GRAVACOES_GB=.*/LIMITE_GRAVACOES_GB=50/' /srv/cameras/.env
+      CAMERAS_HOME=/srv/cameras bash cameras/scripts/copiar-hd.sh     # 1ª vez: copia os dias do SSD (~60 GB)
+      for u in cameras-copiar-hd.service cameras-copiar-hd.timer; do
+        sed -e "s|<usuario>|$USER|" -e "s|<app>|/srv/assistente/app|" -e "s|<cameras_home>|/srv/cameras|" \
+            cameras/deploy/systemd/$u | sudo tee /etc/systemd/system/$u >/dev/null
+      done
+      sudo systemctl daemon-reload && sudo systemctl enable --now cameras-copiar-hd.timer
+      CAMERAS_HOME=/srv/cameras bash cameras/scripts/preparar.sh       # config.yml com 2 dias
+      CAMERAS_HOME=/srv/cameras bash cameras/scripts/conferir.sh
+      ```
+      Ver um intervalo do HD: `CAMERAS_HOME=/srv/cameras bash cameras/scripts/juntar.sh 2026-12-20 14:00 15:30`; o mp4
+      fica em `/srv/backup-hd/cameras/exportados/` (apague depois de ver). No Mac: `scp <usuario>@i7:<mp4> ~/Downloads/`.
 
 ### Rede (7b.2) — AdGuard Home no i7
 

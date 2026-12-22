@@ -74,11 +74,12 @@ cameras:
     review:
       alerts:
         labels: [person]
-    # Ficha 18, regra 3: 4 dias de gravação contínua (6 até 2026-12-16); trechos com pessoa por 30 dias.
+    # Ficha 18, regra 3: 2 dias de gravação contínua no SSD (4 até 2026-12-22); trechos com pessoa por 30 dias.
+    # A regra 6 copia para o HD, que guarda 15 dias (cameras/scripts/copiar-hd.sh).
     record:
       enabled: true
       continuous:
-        days: 4
+        days: 2
       alerts:
         retain:
           days: 30

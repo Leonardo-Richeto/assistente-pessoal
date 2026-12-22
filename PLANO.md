@@ -307,6 +307,8 @@ Docker Compose próprio em `cameras/`, gravações em `/srv/cameras` no SSD.
   o movimento pesa ~28%. Mudança na tela do Frigate se perde no preparar.sh: o repositório é a fonte)
 - [ ] 11.3 Depois de 7 dias: medir a densidade real (GB por dia) e rever os prazos da Ficha 18
 - [ ] 11.4 (adiada, Leonardo, 2026-11-22: fora de casa usa o app Mibo; entra na ideia do acesso externo único) Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
+- [x] 11.6 (Leonardo, 2026-12-22) 2 dias de contínuo no SSD e 15 dias no HD de 500 GB: `copiar-hd.sh` de hora em hora,
+  `juntar.sh` para ver os dias do HD, conferência com o HD (Ficha 18, regras 3, 6 e 7). Roteiro: IMPLANTACAO C5
 - [ ] 11.5 Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
 
 ## Fase 12 — Alexa (Leonardo, 2026-12-04)
