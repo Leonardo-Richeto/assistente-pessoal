@@ -5,11 +5,12 @@
 #
 #   CAMERAS_HOME=/srv/cameras cameras/scripts/juntar.sh 2026-12-20 14:00 15:30
 #
+# Se o áudio do intervalo estiver quebrado, sai só com o vídeo (aviso no log).
 # Saída: <PASTA_HD>/exportados/frente-20261220-1400-1530.mp4 (sem HD: <CAMERAS_HOME>/exportados). Para o Mac:
 #   scp <usuario>@i7:<caminho do mp4> ~/Downloads/
 source "$(dirname "$0")/comum.sh"
 
-case "${1:-}" in -h|--help|"") sed -n '2,9p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help|"") sed -n '2,10p' "$0"; exit 0 ;; esac
 [ $# -eq 3 ] || falha "uso: juntar.sh AAAA-MM-DD HH:MM HH:MM (hora de Brasília)."
 data="$1"; ini="$2"; fim="$3"
 descobrir_home
@@ -65,10 +66,22 @@ PY
 imagem="$(grep -m1 -Eo 'ghcr.io/blakeblackshear/frigate:[^ ]+' "$CAMERAS_APP/docker-compose.yml")"
 montagens=(-v "$ssd:/ssd:ro" -v "$saida:/saida" -v "$lista:/lista.txt:ro")
 [ -z "$hd_rec" ] || montagens+=(-v "$hd_rec:/hd:ro")
+ff() {  # <programa do ffmpeg> <argumentos...>
+  local prog="$1"; shift
+  docker run --rm --network none --user "$(id -u):$(id -g)" "${montagens[@]}" \
+    --entrypoint "/usr/lib/ffmpeg/7.0/bin/$prog" "$imagem" -hide_banner -loglevel error "$@"
+}
+juntar() {  # [-map ...]
+  ff ffmpeg -y -f concat -safe 0 -i /lista.txt "$@" -c copy -movflags +faststart "/saida/$nome" || falha "o ffmpeg falhou."
+}
 log "juntando $quantos trechos de 10 s em $saida/$nome"
-docker run --rm --network none --user "$(id -u):$(id -g)" "${montagens[@]}" \
-  --entrypoint /usr/lib/ffmpeg/7.0/bin/ffmpeg "$imagem" \
-  -hide_banner -loglevel error -y -f concat -safe 0 -i /lista.txt -c copy -movflags +faststart "/saida/$nome" \
-  || falha "o ffmpeg falhou."
+juntar
+# Quando a câmera perde o áudio, o trecho fica com um pacote de áudio de hora quebrada e o mp4 sai com dias de
+# duração (visto em 2026-12-21). Nesse caso, refaz só com o vídeo.
+duracao="$(ff ffprobe -show_entries format=duration -of csv=p=0 "/saida/$nome" | cut -d. -f1)"
+if [ "${duracao:-0}" -gt $(( quantos * 10 * 2 )) ]; then
+  aviso "áudio com hora quebrada no intervalo (mp4 com ${duracao} s): refazendo só com o vídeo."
+  juntar -map 0:v
+fi
 chmod 600 "$saida/$nome"
 log "pronto: $saida/$nome ($(du -h "$saida/$nome" | cut -f1))"
