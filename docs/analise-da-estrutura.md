@@ -53,13 +53,12 @@ ferramenta → banco ou peça pronta.
 
 1. **Uma cópia só dos backups.** O pacote já é cifrado, então um segundo lugar não precisa ser de confiança. A decisão atual
    é não ter segunda cópia. A chave que abre o pacote também precisa de uma cópia fora do Mac: sem ela, nenhum backup abre.
-2. **O aceite do integrador roda código da entrega ao lado do token da porta.** O código vem de um modelo que lê texto do
-   repositório. Hoje o contêiner não tem rede e a entrega nunca entra sozinha. O certo é rodar o aceite em outro contêiner,
-   sem o token e sem o estado dos outros projetos.
-3. **O contêiner `controle` vê o disco inteiro do i7**, só leitura, inclusive os `.env`. Ele precisa de três coisas: uso dos
-   discos, histórico de quedas e `/proc`. Dá para montar só essas três.
-4. **Deploy à mão e sem conferência automática no GitHub.** Um workflow que roda a suíte SQLite a cada push custa zero em
-   repositório público e avisaria antes do deploy.
+2. **O aceite do integrador rodava código da entrega ao lado do token da porta.** Resolvido em 2026-12-25: roda no contêiner
+   `aceite-fila`, sem rede, token, estado nem socket da porta, um pedido por vida.
+3. **O contêiner `controle` via o disco inteiro do i7.** Resolvido em 2026-12-25: monta só o histórico de quedas e uma pasta
+   para medir o espaço. O socket do Docker continua com ele, porque é a função dele.
+4. **Deploy à mão.** A conferência automática existe desde 2026-12-25: `.github/workflows/testes.yml` roda a suíte com Postgres
+   a cada push.
 5. **As duas instâncias andam em versões diferentes.** A da Nathalia está cerca de três semanas atrás. Correção de
    segurança precisa chegar às duas.
 6. **Configuração fora do repositório.** `compose.fila.yml` só existe no i7. Desde 2026-12-25 o backup o leva, e

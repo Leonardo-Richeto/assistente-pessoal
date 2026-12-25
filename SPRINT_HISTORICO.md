@@ -86,3 +86,12 @@ Um bloco por passo feito, do mais novo para o mais antigo.
 - **Não verificado:** a mensagem real de domingo. Ela só sai com uma meta criada.
 - **Horas por projeto:** só as sessões encerradas depois das 14:51 de 2026-12-25 têm tempo ativo.
 - **Voltar:** imagens `assistente-*:antes-lote4`.
+
+## Segurança e testes automáticos (2026-12-25, 16:06)
+
+- **Feito:** aceite das entregas no contêiner `aceite-fila` (`fila-integrador:3`); `controle` sem o disco do host; workflow
+  `testes.yml` com a suíte e Postgres.
+- **Verificado no i7:** aceite pelo caminho novo com o assistente (1.477 passaram, 179 s) e o agente (1.419, 67 s); o
+  contêiner recomeçou limpo entre os dois; `controle` ainda mede o disco e lê as quedas; `verificar.sh` tudo ok.
+- **Não verificado:** um pedido inteiro pela fila com o aceite novo; o workflow, que só roda depois do push.
+- **Voltar:** `compose.fila.yml.antes-aceite` e `fila-integrador:2`.
