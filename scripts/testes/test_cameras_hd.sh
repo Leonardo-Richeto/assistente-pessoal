@@ -12,9 +12,11 @@ dias() { find "$1" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort |
 
 H="$PASTA/cameras"; HD="$PASTA/hd/cameras"
 mkdir -p "$H" "$PASTA/hd"
-sed -e "s|^CAMERAS_HOME=.*|CAMERAS_HOME=$H|" -e 's|^CAMERA_IP=.*|CAMERA_IP=192.168.0.10|' \
-    -e 's|^CAMERA_SENHA=.*|CAMERA_SENHA=teste|' -e "s|^PASTA_HD=.*|PASTA_HD=$HD|" -e 's|^DIAS_HD=.*|DIAS_HD=3|' \
-    "$RAIZ/cameras/.env.example" > "$H/.env"
+source "$RAIZ/scripts/testes/modelo_env_cameras.sh"
+modelo_env_cameras "$RAIZ" | sed -e "s|^CAMERAS_HOME=.*|CAMERAS_HOME=$H|" -e 's|^CAMERA_IP=.*|CAMERA_IP=192.168.0.10|' \
+    -e 's|^CAMERA_SENHA=.*|CAMERA_SENHA=teste|' -e "s|^PASTA_HD=.*|PASTA_HD=$HD|" -e 's|^DIAS_HD=.*|DIAS_HD=3|' > "$H/.env"
+# O disco de teste pode ter menos de 100 GB livres; a proteção é testada em test_cameras_protecao.sh.
+printf '\nHD_LIVRE_MINIMO_GB=0\n' >> "$H/.env"
 REC="$H/gravacoes/recordings"
 for d in 2026-12-17 2026-12-19 2026-12-20 2026-12-21; do
   mkdir -p "$REC/$d/10/frente" && echo "$d" > "$REC/$d/10/frente/00.00.mp4"

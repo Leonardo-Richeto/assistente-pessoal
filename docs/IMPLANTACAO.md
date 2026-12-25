@@ -913,6 +913,17 @@ A senha da câmera vai no `.env` já no formato de URL (`#` vira `%23`). IP e se
       Ver um intervalo do HD: `CAMERAS_HOME=/srv/cameras bash cameras/scripts/juntar.sh 2026-12-20 14:00 15:30`; o mp4
       fica em `/srv/backup-hd/cameras/exportados/` (apague depois de ver). No Mac: `scp <usuario>@i7:<mp4> ~/Downloads/`.
 
+**Proteção do HD e aviso de falha** (`/srv/cameras/.env`):
+
+- `HD_LIVRE_MINIMO_GB` (opcional, padrão 100): com menos que isso livre no HD, `copiar-hd.sh` não copia e registra
+  falha em `cameras.json`. O mesmo vale com `"setores": true` em `<RESULTADOS_DIR>/hd-alerta.json` (arquivo ausente ou
+  ilegível não para a cópia). A poda por prazo continua.
+- `conferir.sh` grava `camera-conferencia.json` e confere com o `ffprobe` 3 trechos da última hora (5 a 15 s, com
+  áudio). Para o aviso, inclua `camera-conferencia` no `ALERTAS_BACKUPS` do assistente ([ALERTAS.md](ALERTAS.md)): sem
+  conferência boa há mais de 26 h, abre alerta.
+- O `RESULTADOS_DIR` da câmera precisa ser a mesma pasta do assistente, onde estão os resultados lidos pelos avisos e o
+  `hd-alerta.json`.
+
 ### Rede (7b.2) — AdGuard Home no i7
 
 DNS da casa (Ficha 19): o AdGuard responde as consultas dos aparelhos, bloqueia anúncios, rastreadores, golpe e
