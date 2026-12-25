@@ -17,10 +17,13 @@
   Auditoria em `gerar`, `enviar` e `falhou` (adiamentos ficam só em `tentativas`/`ultimo_erro`).
 - Alertas da casa (Ficha 25, alertas.py): um aviso ao abrir e um ao resolver. Resolvido antes de o primeiro sair, vai
   um só aviso com os dois momentos. O aviso de alerta que esgotou as tentativas volta à fila depois de 1 h.
+- Resumo da manhã (Ficha 13, manha.py): às 06:30, um por dia e por titular (chave `manha:<titular>:<data>`). A linha
+  guarda só a data; o texto é montado no envio. A partir das 12:00, ou em outro dia, não sai mais.
 - Envio externo desligado até o titular escolher o canal (Ficha 24): sem NOTIFICACOES_CANAL, `vigiar` não sobe.
 """
 
 import argparse
+import functools
 import logging
 import os
 import re
@@ -36,7 +39,7 @@ from sqlalchemy import String, and_, cast, exists, func, literal, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import alertas
+from . import alertas, manha
 from .db import Bancos
 from .modelos import Alerta, Auditoria, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
 
@@ -46,6 +49,7 @@ TENTATIVAS_MAX = 5
 ESPERAS_S = (5, 15, 30, 60)
 INTERVALO_S = 10
 ESPERA_ALERTA = timedelta(hours=1)  # aviso de alerta que esgotou as tentativas volta à fila depois disto
+ESPERA_MANHA = timedelta(minutes=10)  # o resumo da manhã tenta de novo depois disto, até manha.LIMITE_ENVIO
 RESUMO_HORA = 20  # resumo do dia às 20 h (America/Sao_Paulo), uma vez por dia
 FUSO = ZoneInfo("America/Sao_Paulo")
 FERRAMENTA = "caixa_de_saida"
@@ -178,7 +182,9 @@ def _inserir(s: Session, linhas: list[dict]) -> list[int]:
 
 class CaixaDeSaida:
     def __init__(self, bancos: Bancos, titular: str, agora: Callable[[], datetime] | None = None,
-                 fuso: ZoneInfo = FUSO, resumo_hora: int = RESUMO_HORA):
+                 fuso: ZoneInfo = FUSO, resumo_hora: int = RESUMO_HORA,
+                 resumo_manha: Callable[[datetime], tuple[str, str]] | None = None):
+        self.resumo_manha = resumo_manha  # monta (título, texto) do resumo da manhã; None não o gera
         self.bancos, self.titular, self.fuso, self.resumo_hora = bancos, titular, fuso, resumo_hora
         self._agora = agora or (lambda: datetime.now(timezone.utc))
 
@@ -227,6 +233,10 @@ class CaixaDeSaida:
                                                 sem_linha("alerta:", Alerta.id, ":resolvido")).order_by(Alerta.id)):
             yield self._linha_do_alerta(base, a, "resolvido")
         local = agora.astimezone(self.fuso)
+        if self.resumo_manha and manha.HORARIO <= local.time() < manha.LIMITE_ENVIO:
+            dia = local.date().isoformat()
+            yield {**base, "chave": f"manha:{self.titular}:{dia}", "tipo": "manha", "trabalho_id": None,
+                   "conteudo": {"data": dia}}
         if local.hour >= self.resumo_hora:
             # titular tem até 80 caracteres: a chave inteira cabe nos 120 da coluna, sem cortar (sem colisão)
             yield {**base, "chave": f"resumo:{self.titular}:{local.date().isoformat()}", "tipo": "resumo",
@@ -299,7 +309,16 @@ class CaixaDeSaida:
             if n is None:
                 return None
             resolvido_junto = False
-            if n.tipo == "alerta":
+            if n.tipo == "manha":
+                local = agora.astimezone(self.fuso)
+                if not (self.resumo_manha and n.conteudo["data"] == local.date().isoformat()
+                        and local.time() < manha.LIMITE_ENVIO):
+                    n.estado, n.ultimo_erro = "falhou", "fora do horário"
+                    s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="falhou",
+                                    dados={"tentativas": n.tentativas, "erro": n.ultimo_erro}, autor=AUTOR))
+                    return "falharam"
+                titulo, texto = self.resumo_manha(agora)
+            elif n.tipo == "alerta":
                 titulo, texto, resolvido_junto = self._montar_alerta(s, n)
             else:
                 titulo, texto = montar(n)
@@ -310,6 +329,9 @@ class CaixaDeSaida:
                 n.ultimo_erro = (str(erro) if isinstance(erro, ErroEnvio) else type(erro).__name__)[:120]
                 # Aviso de alerta que voltou à fila ganha outra série de tentativas; o total em `tentativas` não desce.
                 na_serie = (n.tentativas - 1) % TENTATIVAS_MAX + 1
+                if na_serie == TENTATIVAS_MAX and n.tipo == "manha":  # tenta de novo até o limite do dia
+                    n.proxima_em = agora + ESPERA_MANHA
+                    return "adiadas"
                 if na_serie == TENTATIVAS_MAX:
                     n.estado = "falhou"
                     if n.tipo == "alerta":
@@ -369,7 +391,8 @@ def main(argv=None) -> int:  # pragma: no cover - serviço
     if not titular:
         raise SystemExit("Falta FILA_TITULAR.")
     bancos = Bancos.de_urls(os.environ["DATABASE_URL_LEITURA"], os.environ["DATABASE_URL_ESCRITA"])
-    CaixaDeSaida(bancos, titular).vigiar(canal)
+    resumo = functools.partial(manha.montar, bancos, titular, os.environ.get("VAULT_PATH", ""))
+    CaixaDeSaida(bancos, titular, resumo_manha=resumo).vigiar(canal)
     return 0
 
 
