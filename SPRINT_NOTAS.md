@@ -10,23 +10,25 @@ Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é púb
 - `smartctl` no i7 pede sudo; os CSV do `smartd` são legíveis e bastam para o histórico.
 - A fila só aceita o agente WhatsApp até o B3.
 
-- Decisões 1 a 8 respondidas pelo Leonardo; a tabela está no fim do `SPRINT.md`. Execução **não iniciada**.
-- Precisa do Leonardo: sudo no i7 (A1), chave do age (A3), ok de cada push e deploy (A2, B3 e fim de lote).
+- Decisões respondidas e execução autorizada pelo Leonardo; ver "Decisões" e "Autorização" no `SPRINT.md`.
+- Execução **não iniciada**. Roda num chat próprio, com o prompt abaixo.
+- Só o Leonardo consegue: digitar a senha do sudo no i7 (A1 e o que mais pedir) e usar a chave do age (A3).
 
-## Prompt do próximo passo (A1, A2 e B1)
+## Prompt para o chat de execução
 
 ```text
-Projeto assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md. As decisões 1 a 8
-já foram respondidas: não pergunte de novo. Comece perguntando só a decisão 9 e siga sem esperar por ela.
-Ordem: A1, A2 e B1. Depois A4, B2 e B3; o A3 entra quando o Leonardo puder usar a chave do age.
-A1: peça a ele a saída de `sudo smartctl -x` do HD de backup, sem o número de série. Meça por 30 min o /proc/diskstats
-contra o atributo 4 e teste uma mudança por vez. Enquanto a medição corre, faça A2 e B1.
-A2: cópia da câmera 4 vezes por dia e resultado dos backups num arquivo do SSD. Pronto: testes de shell verdes.
-B1: perfil por projeto no executor da VM, no retomada.py e no integrador, com modelo por passo. Pronto: testes com dois
-projetos, projeto sem perfil recusado e o agente WhatsApp com o mesmo comportamento.
-Junte os pedidos de sudo, push e deploy num só momento. Commit local por passo já está autorizado.
-Restrições: nada apagado no HD fora da retenção atual; sem push nem deploy sem ok; não mexer no agente WhatsApp, na
-Alexa, nas fotos da Nathalia nem na entrada do iPhone; nenhum segredo ou dado pessoal no repositório, que é público.
-Ao terminar cada passo, atualize a tabela do SPRINT.md, o SPRINT_HISTORICO.md e o prompt seguinte nestas notas.
-Modelo: Opus, effort alto.
+Execute a sprint do assistente-pessoal, na branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md.
+Eu autorizo tudo o que está no plano: commits, push, merge na main, deploy no i7 e na VM, pedidos na fila, mensagens ao
+meu Telegram e uma revisão independente do B1. As decisões já foram respondidas: não pergunte de novo.
+Ordem: A1, A2 e B1; depois A4, B2 e B3; depois os lotes 1 a 4 da fase C pela fila, na VM. O A3 entra quando eu puder
+usar a chave do age. Se um passo travar, registre e siga com os independentes.
+Não mude os horários: a cópia da câmera continua de hora em hora e os backups como estão.
+Faça backup antes de cada migração. Depois de cada deploy, rode scripts/verificar.sh; se falhar, volte à versão anterior
+e registre. Reinicie o servidor sempre junto com o tailscale.
+Junte os comandos que precisam da minha senha de sudo num só pedido, prontos para colar.
+Fora: gastos, apagar backup ou gravação além da retenção atual, formatar ou trocar disco, agente WhatsApp (só o trabalho
+de ensaio do B3), Alexa, fotos da Nathalia e entrada do iPhone. Nenhum segredo ou dado pessoal no repositório, que é
+público. Ao terminar cada passo, atualize a tabela do SPRINT.md, o SPRINT_HISTORICO.md, estas notas e o vault.
 ```
+
+Modelo da sessão: Opus, effort alto.

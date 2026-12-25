@@ -58,14 +58,14 @@ Fonte: `/var/lib/smartmontools/attrlog.*.csv` no i7, legível sem sudo.
 3. O `escopo` da fila tem até 800 caracteres. Ele aponta para o passo: "Execute o passo C1 do SPRINT.md. Não execute
    outros passos." O `SPRINT.md` precisa estar no commit da base.
 4. Os passos de um lote partem da mesma base, sem depender um do outro. **No máximo uma migração por lote.**
-5. Fim do lote, na sessão do Mac: conferir as entregas, juntar, rodar a suíte com Postgres e pedir o ok do deploy.
+5. Fim do lote, na sessão do Mac: conferir as entregas, juntar, rodar a suíte com Postgres e fazer o deploy.
    A base do lote seguinte é o resultado juntado.
 6. Falhou um passo: registrar em `SPRINT_NOTAS.md`, segurar os dependentes e seguir com os outros.
 7. O executor não faz commit, push, deploy nem envio real. Decisão nova vai para "Decisões", sem parar o lote.
 8. A VM não vê nem edita `.env*`, nem o `.env.example`. Variável nova sai listada no relatório da entrega, e a sessão do
    Mac a acrescenta ao `.env.example` e ao roteiro.
 9. Trabalho na branch `sprint-disco-e-dados`, com commit local por passo da sessão do Mac e por lote. O código chega ao
-   i7 por push do dono ou por bundle, sempre com ok.
+   i7 por push ou por bundle (autorizado, ver "Autorização").
 10. **Nada consulta o HD de backup de hora em hora.** Quem grava no HD deixa o resultado num arquivo no SSD, e os
     avisos leem esse arquivo.
 
@@ -75,13 +75,13 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 
 | ID | Passo | Onde | Modelo e effort | Depende de | Estado |
 |---|---|---|---|---|---|
-| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo do dono | Pendente |
-| A2 | Menos uso do HD: cópia da câmera e resultado no SSD | Mac + i7 | Opus, médio | ok do deploy | Pendente |
+| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo no i7 | Pendente |
+| A2 | Menos uso do HD: cópia da câmera e resultado no SSD | Mac + i7 | Opus, médio | — | Pendente |
 | A3 | Ensaio de restauração | Mac | Sonnet, médio | chave do age com o dono | Pendente |
 | A4 | Atualizar `PLANO.md` e fichas | Mac | Sonnet, médio | — | Pendente |
 | B1 | Fila com perfil por projeto (P11.2) | Mac | Opus, alto | — | Pendente |
 | B2 | Suíte com Postgres na VM | Mac | Opus, médio | — | Pendente |
-| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2, ok do deploy | Pendente |
+| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Pendente |
 | C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Pendente |
 | C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Pendente |
 | C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Pendente |
@@ -98,16 +98,14 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 compara, por 30 min, as leituras e escritas de `/proc/diskstats` com o contador do atributo 4, para separar acesso real
 de parada do próprio disco. Depois testa uma mudança por vez: `spindown_time`, economia de energia do próprio disco e
 economia do link SATA (hoje `med_power_with_dipm`). Os comandos com sudo são do dono.
-*Pronto:* causa descrita com medida e menos de 30 ciclos por dia durante 48 h; ou a conclusão de que é o próprio disco,
+*Pronto:* causa descrita com medida e menos de 40 ciclos por dia durante 48 h (a cópia de hora em hora já pede 24); ou a conclusão de que é o próprio disco,
 com a opção de menor desgaste escolhida. As 48 h correm sem segurar a fase B.
 
 **A2. Menos uso do HD.** Decisão do dono em 2026-12-25: manter o HD e ajustar o necessário para preservá-lo.
-- `cameras-copiar-hd.timer`: de hora em hora para 4 vezes por dia, uma delas logo depois dos backups da madrugada.
-  Efeito: perder o SSD passa a custar até 6 h de vídeo, e não 1 h.
+- **Os horários não mudam** (dono, 2026-12-25): cópia da câmera de hora em hora e backups como estão. A Ficha 18 e o
+  limite de 130 min da conferência também ficam iguais.
 - `copiar-hd.sh`: copiar só os dias que ainda mudam e tirar o `du` da pasta inteira de cada rodada.
-- Conferência da câmera: limite da cópia mais nova de 130 min para 7 h 30 min.
 - `exportar.sh` do assistente, do Paperless e das fotos e `copiar-hd.sh`: gravar no SSD hora, tamanho e resultado.
-- Ficha 18, regras 6 e 7, com os números novos.
 *Pronto:* testes de shell verdes; nenhum dia perdido entre SSD e HD; backup com falha grava falha no SSD.
 
 **A3. Ensaio de restauração.** Usar um pacote do HD, copiado para o Mac só durante o ensaio, com
@@ -135,7 +133,7 @@ os 66 testes hoje pulados. O executor só libera `--profile test run --rm --buil
 leem `TEST_DATABASE_URL` e `ASSISTENTE_PG_RASCUNHO`. Aceite do i7: a suíte SQLite, sem rede. Medir tempo e memória (a VM tem 4 GiB).
 *Pronto:* suíte inteira verde no Mac, sem teste pulado por falta de Postgres.
 
-**B3. Ensaio.** Com o ok: base em `fila-base/assistente-pessoal`, nome em `FILA_PROJETOS`, executor e integrador novos.
+**B3. Ensaio.** Base em `fila-base/assistente-pessoal`, nome em `FILA_PROJETOS`, executor e integrador novos.
 Enfileirar um trabalho que só acrescenta um teste. Rodar também um do agente, para provar que nada quebrou.
 *Pronto:* os dois concluídos, com evidência e aviso no Telegram.
 
@@ -223,11 +221,20 @@ Respostas do Leonardo em 2026-12-25.
 | 5 | Entrada do iPhone no Wi-Fi de casa | **Não mexer agora** |
 | 6 | Resumo das 06:30 no Telegram | **Sim, com valores**, sem esconder nada: só ele tem acesso |
 | 7 | Metas: horas no projeto principal, treinos por semana e sono médio | **Sim** |
-| 8 | Commits locais do plano e de cada lote | **Sim.** Push e deploy com ok por vez |
+| 8 | Commits locais do plano e de cada lote | **Sim** |
 
-Abertas. Nenhuma impede o começo:
+| 9 | Horário da cópia da câmera e dos backups | **Fica como está**, de hora em hora |
+| 10 | Revisão independente do B1 | **Sim**, uma rodada (autorização geral) |
 
-| # | Pergunta | Recomendação | Trava |
-|---|---|---|---|
-| 9 | Revisão independente do B1, que decide o que a VM pode executar? | sim, uma rodada só no B1 | B3 |
-| 10 | Alvos das 3 metas (horas, treinos, sono) | escolher depois de 2 semanas de medida | nada; o C9 aceita meta sem alvo |
+Aberta, sem travar nada: os alvos das 3 metas, para escolher depois de 2 semanas de medida.
+
+## Autorização
+
+Leonardo, 2026-12-25: "eu autorizo fazer tudo". Vale para os passos deste plano, sem novo pedido a cada um:
+
+- commits, push da branch, merge na `main` e deploy no i7 e na VM, com backup antes de cada migração;
+- pedidos na fila, mensagens do assistente ao Telegram do dono e a revisão independente do B1;
+- ajustes de economia de energia do HD (A1) e troca dos scripts de cópia (A2).
+
+Fora dela, porque não estão no plano: gastos, exclusão de backup ou gravação além da retenção atual, formatar ou trocar
+disco, mudar horários de cópia, e tudo o que está em "Fora desta sprint".
