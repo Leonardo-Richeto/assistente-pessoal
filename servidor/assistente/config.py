@@ -85,6 +85,9 @@ class Config(BaseSettings):
     # Projetos que a fila aceita (Ficha 24, Leonardo 2026-12-22: qualquer projeto cadastrado). Vírgula separa.
     fila_projetos: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["agente-whatsapp"])
 
+    # Última medição dos discos, gravada pelo worker (Ficha 25, armazenamento.py). Vazio = consulta sem medição.
+    hd_alerta_arquivo: str = ""
+
     fuso: str = "America/Sao_Paulo"
 
     @field_validator("github_logins_permitidos", "google_emails_permitidos", mode="before")

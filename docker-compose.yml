@@ -104,9 +104,13 @@ services:
       # Controle do i7 (Ficha 23): só na instância do Leonardo, com o perfil `controle`.
       CONTROLE_URL: ${CONTROLE_URL:-}
       CONTROLE_TOKEN: ${CONTROLE_TOKEN:-}
+      HD_ALERTA_ARQUIVO: /hd-alerta.json
       TZ: America/Sao_Paulo
     volumes:
       - ${ASSISTENTE_HOME}/vault:/vault
+      # Última medição dos discos, gravada pelo worker (docs/ALERTAS.md). O servidor não recebe a pasta do smartd (o nome
+      # dos arquivos tem o número de série) nem a dos resultados. Sem a variável, /dev/null: consulta sem medição.
+      - ${HD_ALERTA_ARQUIVO:-/dev/null}:/hd-alerta.json:ro
       # Clientes OAuth registrados e tokens (cifrados com a JWT_SIGNING_KEY). Dono: uid 1000.
       - ${ASSISTENTE_HOME}/data/sessoes/oauth:/home/assistente/.local/share/fastmcp
     ports:
@@ -155,10 +159,19 @@ services:
       # Alertas da casa (Ficha 25): nomes dos resultados de cópia a vigiar, com vírgula. Vazio desliga essa origem.
       ALERTAS_BACKUPS: ${ALERTAS_BACKUPS:-}
       RESULTADOS_DIR: /resultados
+      # Saúde dos discos (docs/ALERTAS.md): `<modelo>=<papel>`, com vírgula. Vazio desliga essa origem.
+      DISCOS_PAPEIS: ${DISCOS_PAPEIS:-}
+      SMARTD_DIR: /smartd
+      HD_ALERTA_ARQUIVO: /hd-alerta.json
       TZ: America/Sao_Paulo
     volumes:
       # Resultado das cópias, no SSD (scripts/lib.sh, registrar_resultado). Nunca a pasta do HD de backup.
       - ${RESULTADOS_DIR:-${ASSISTENTE_HOME}/resultados}:/resultados:ro
+      # Histórico do smartd, também no SSD. Sem a variável, /dev/null: nada do host entra.
+      - ${SMARTD_DIR:-/dev/null}:/smartd:ro
+      # O único arquivo do host que o worker grava. Montado sozinho, para a pasta dos resultados continuar só leitura:
+      # o worker nunca altera o resultado de uma cópia. O arquivo precisa existir antes (docs/ALERTAS.md).
+      - ${HD_ALERTA_ARQUIVO:-/dev/null}:/hd-alerta.json
     # Mesmo motivo do servidor: DNS fixo para achar api.pluggy.ai mesmo com o resolv.conf do host atrasado.
     dns: [1.1.1.1, 8.8.8.8]
     depends_on:

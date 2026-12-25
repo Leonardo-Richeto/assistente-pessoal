@@ -643,7 +643,7 @@ class Alerta(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # backup | pluggy | pluggy-item
+    # backup | pluggy | pluggy-item | disco
     origem: Mapped[str] = mapped_column(String(30))
     chave: Mapped[str] = mapped_column(String(120))
     gravidade: Mapped[str] = mapped_column(String(10))

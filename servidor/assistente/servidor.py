@@ -214,7 +214,7 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA | LEITURAS_ALERTAS,
                                       auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7 | ESCRITAS_FILA, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     if titular:
-        registrar_consultas(app, bancos, titular, cfg.fila_projetos)
+        registrar_consultas(app, bancos, titular, cfg.fila_projetos, cfg.hd_alerta_arquivo)
         if cfg.fila_enfileirar:
             from .enfileiramento import registrar_enfileiramento
             registrar_enfileiramento(app, bancos, titular, cfg.fila_projetos)

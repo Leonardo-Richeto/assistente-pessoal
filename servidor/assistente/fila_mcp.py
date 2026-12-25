@@ -12,7 +12,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import alertas, registro
+from . import alertas, armazenamento, registro
 from .alertas import LEITURAS_ALERTAS
 from .config import Config
 from .db import Bancos
@@ -23,7 +23,7 @@ LEITURAS_FILA = {"consultar_fila", "consultar_entrega", "consultar_eventos", "co
 # Controles do titular (controle_fila.py), desligados por padrão (FILA_CONTROLAR).
 CONTROLES_FILA = {"pausar_trabalho", "retomar_trabalho", "cancelar_trabalho", "responder_pendencia"}
 ESCRITAS_FILA = {"enfileirar_plano"} | CONTROLES_FILA
-# Só o titular vê e chama. consultar_alertas (Ficha 25) segue o mesmo acesso.
+# Só o titular vê e chama. consultar_alertas e consultar_armazenamento (Ficha 25) seguem o mesmo acesso.
 FERRAMENTAS_FILA = LEITURAS_FILA | LEITURAS_ALERTAS | ESCRITAS_FILA
 LEITURA = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 Id = Annotated[int, Field(ge=1, le=2147483647, strict=True, description="ID do trabalho na fila.")]
@@ -130,7 +130,8 @@ def _resumo(t):
             "geracao": t.geracao, "ultimo_evento": t.ultimo_evento, "atualizado_em": _iso(t.atualizado_em)}
 
 
-def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str, projetos=(PROJETO_FILA,)) -> None:
+def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str, projetos=(PROJETO_FILA,),
+                        hd_alerta_arquivo: str = "") -> None:
     """Registrar diretamente no app, sem criar aliases de montagem."""
     projetos = tuple(projetos)
     app.add_middleware(AcessoFila(bancos, titular, projetos))
@@ -208,6 +209,12 @@ def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str, projetos=(PR
         dias: Annotated[int, Field(ge=1, le=365, strict=True,
                                    description="Com abertos falso: resolvidos nos últimos N dias.")] = 30,
     ) -> dict:
-        """Alertas da casa (backup atrasado, Pluggy com erro): o que está errado, desde quando e quando se resolveu."""
+        """Alertas da casa (backup atrasado, Pluggy com erro, disco): o que está errado, desde quando e quando se resolveu."""
         escopo()
         return alertas.listar(bancos, abertos, dias)
+
+    @app.tool(annotations=LEITURA)
+    def consultar_armazenamento() -> dict:
+        """Saúde do SSD e do HD de backup: última leitura do SMART, erros e setores, liga e desliga por dia, uso e espaço livre. O que importa é `aumento_7d`: valor alto e parado é antigo, e em alguns modelos o valor é composto."""
+        escopo()
+        return armazenamento.consultar(hd_alerta_arquivo)

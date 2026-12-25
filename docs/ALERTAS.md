@@ -8,6 +8,7 @@ manda um aviso ao abrir e um ao resolver. A consulta é `consultar_alertas`, só
 | `backup` | último resultado bom há mais de 26 h, arquivo ausente ou inválido | `<RESULTADOS_DIR>/<nome>.json`, no SSD |
 | `pluggy` | duas rodadas seguidas com falha, ou nenhuma boa há mais de 13 h | `sincronizacoes` |
 | `pluggy-item` | conexão com estado de erro, ou sem dado novo há mais de 48 h | o item, a cada sincronização (6 h) |
+| `disco` | ver "Saúde do armazenamento" | os CSV do `smartd` e `<RESULTADOS_DIR>/<nome>.json`, no SSD |
 
 ## Configuração (`.env`)
 
@@ -15,9 +16,55 @@ manda um aviso ao abrir e um ao resolver. A consulta é `consultar_alertas`, só
 |---|---|
 | `ALERTAS_BACKUPS` | nomes dos arquivos de resultado, sem `.json`, com vírgula: `assistente,paperless,fotos,cameras`. Vazio desliga a origem |
 | `RESULTADOS_DIR` | pasta no host; vazio = `${ASSISTENTE_HOME}/resultados`. Entra no contêiner só para leitura |
+| `DISCOS_PAPEIS` | `<modelo>=<papel>`, com vírgula. Papéis: `SSD` e `HD de backup`, um modelo para cada. Vazio desliga a origem `disco` |
+| `SMARTD_DIR` | pasta no host com os `attrlog.*.ata.csv` (no Debian, `/var/lib/smartmontools`). Só leitura. Vazio = não monta |
+| `HD_ALERTA_ARQUIVO` | caminho no host de `<RESULTADOS_DIR>/hd-alerta.json`. Vazio = não grava, e a consulta fica sem medição |
 
 O nome do backup do assistente é o `COMPOSE_PROJECT_NAME` da instância. Um nome inválido impede o `workers` de subir.
 A pasta precisa existir antes de subir o serviço: se faltar, o Docker a cria como root e os scripts de cópia não gravam.
+
+## Saúde do armazenamento
+
+Código em `servidor/assistente/armazenamento.py`. A consulta é `consultar_armazenamento`, com o mesmo acesso de
+`consultar_alertas`. A pasta do HD nunca é aberta: o uso e a montagem dele vêm do campo `disco` do resultado de cópia mais
+novo entre os nomes de `ALERTAS_BACKUPS`. O resultado `camera-conferencia` não conta, porque não grava no HD.
+
+| Alerta | Abre quando | Vale para |
+|---|---|---|
+| setores (crítico) | aumento em 7 dias em 5, 187, 197 ou 198 | SSD e HD |
+| erros | aumento em 7 dias em 184 ou 199 | SSD e HD |
+| liga e desliga | mais de 100 partidas por dia (atributo 4), no último dia medido | SSD e HD |
+| leitura | nenhuma linha do `smartd` há mais de 3 dias, ou nenhum arquivo | HD |
+| espaço | SSD acima de 85%, HD acima de 90% | SSD e HD |
+| montagem (crítico) | a última cópia não achou o HD montado | HD |
+
+- Conta o aumento, não o valor. Valor alto e parado não alerta, e o alerta de aumento se resolve após 7 dias sem subir.
+- Disco trocado por outro do mesmo modelo: vale o arquivo com a leitura mais nova, sem comparar com o antigo. Modelo
+  diferente: troque-o em `DISCOS_PAPEIS`. Dois discos do mesmo modelo em uso ao mesmo tempo não são atendidos.
+- Parte que não pôde ser lida não abre nem resolve o alerta dela; as outras seguem.
+- As datas do CSV são a hora local do i7 (conferido em 2026-12-25 pela hora do arquivo).
+- O nome do CSV tem o número de série. Ele não vai para o banco, os avisos, o log nem a consulta. Em `DISCOS_PAPEIS`, use só o
+  trecho entre `attrlog.` e o primeiro hífen; com hífen, o `workers` não sobe.
+
+### `hd-alerta.json`
+
+O `workers` grava a cada 5 min `setores` (há alerta de setor aberto no HD de backup?), `atualizado_em` e a medição. A cópia da
+câmera lê `setores`; `consultar_armazenamento` lê o resto. O arquivo é montado sozinho, com escrita só no `workers`: a
+pasta de resultados continua só leitura.
+
+Para ligar, crie o arquivo como o usuário de uid 1000, preencha as três variáveis no `.env` e suba os serviços:
+
+```bash
+touch /srv/assistente/resultados/hd-alerta.json
+# .env:
+#   DISCOS_PAPEIS=<modelo do HD>=HD de backup,<modelo do SSD>=SSD
+#   SMARTD_DIR=/var/lib/smartmontools
+#   HD_ALERTA_ARQUIVO=/srv/assistente/resultados/hd-alerta.json
+```
+
+- Se o arquivo faltar, o Docker cria uma pasta com esse nome, como root: apague-a, crie o arquivo e recrie os serviços.
+- Não troque o arquivo por outro (`mv`) com os serviços no ar: o contêiner continuaria ligado ao antigo.
+- Ao desligar a origem, esvazie o arquivo (`: > hd-alerta.json`). Senão, um `setores: true` antigo segue parando a câmera.
 
 ## Comportamento
 
