@@ -2,6 +2,10 @@
 
 Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é público.
 
+> **Sessão nova, comece aqui.** Se o Leonardo pedir para continuar, fechar a sprint ou fazer o que falta, execute o
+> "Prompt da próxima sessão", no fim deste arquivo, sem pedir que ele o cole. Antes de 2026-12-26 07:25 não há nada
+> liberado. Até 2026-12-27 14:45, só F1 e F2. Depois disso, de F1 a F7.
+
 ## Estado em 2026-12-25, 16:40
 
 - Todos os passos estão no ar no i7, com o banco na 0015. O push está em dia e os testes do GitHub passaram.
