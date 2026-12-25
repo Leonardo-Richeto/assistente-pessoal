@@ -90,7 +90,7 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 | C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Feito e Verificado no i7 |
 | C7 | Entrada do iPhone | — | — | — | Adiado |
 | C8 | Resumo da manhã no Telegram | VM, lote 3 | Sonnet, médio | A4, C1, C3, C6 | Feito no i7; 1º envio em 2026-12-26 06:30 |
-| C9 | Metas e revisão da semana (0015) | VM, lote 4 | Opus, médio | A4, C6, C8 | Na fila |
+| C9 | Metas e revisão da semana (0015) | VM, lote 4 | Opus, médio | A4, C6, C8 | Feito no i7; mensagem de domingo espera a 1ª meta |
 
 ## Fase A: risco do disco (não roda na VM)
 

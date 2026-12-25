@@ -153,26 +153,76 @@ testes; `integrador` (Mac) reserva trabalho novo com qualquer subconjunto dessas
 
 ### 3.4 Serviço da porta (arquivo de override separado)
 
-Não edite o `docker-compose.yml`. Crie no i7, fora do repo, um override (`compose.fila.yml`) a partir deste modelo.
+Não edite o `docker-compose.yml`. Crie no i7, fora do repo, um override (`compose.fila.yml`) a partir deste modelo,
+que é o arquivo em produção desde 2026-12-25 (sem segredo: os tokens ficam nos `*.env` ao lado).
 O serviço fica na rede padrão do projeto, a mesma do Postgres, sem porta publicada:
 
 ```yaml
+# Fila de desenvolvimento (docs/fila-execucao.md 3.4 e 6.6). Fora do repo; entra pelo COMPOSE_FILE do .env.
+# Desligar: tirar este arquivo do COMPOSE_FILE e `docker compose stop porta-fila avisos-fila`.
+x-fila-base: &fila-base
+  image: assistente-servidor:latest
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    DATABASE_URL_LEITURA: postgresql+psycopg://assistente_leitura:${SENHA_LEITURA}@postgres/assistente
+    DATABASE_URL_ESCRITA: postgresql+psycopg://assistente_escrita:${SENHA_ESCRITA}@postgres/assistente
+    TZ: America/Sao_Paulo
+  depends_on:
+    servidor: { condition: service_started }
+
 services:
   porta-fila:
-    image: <mesma imagem do servidor>
-    command: ["python", "-m", "assistente.porta_fila", "unix"]
+    <<: *fila-base
     user: "<uid de fila>:<gid de fila>"
-    env_file: .env
-    environment:
-      DATABASE_URL_LEITURA: ${DATABASE_URL_LEITURA}
-      DATABASE_URL_ESCRITA: ${DATABASE_URL_ESCRITA}
+    env_file: [/srv/assistente/fila.env]
+    command: ["python", "-m", "assistente.porta_fila", "unix"]
     volumes:
       - /srv/fila/run:/fila/run
       - /srv/fila/artefatos:/fila/artefatos
+
+  avisos-fila:
+    <<: *fila-base
+    profiles: [avisos]
+    # Só o titular e o bot: os tokens das máquinas (fila.env) não entram aqui.
+    env_file: [/srv/assistente/telegram.env]
+    environment:
+      DATABASE_URL_LEITURA: postgresql+psycopg://assistente_leitura:${SENHA_LEITURA}@postgres/assistente
+      DATABASE_URL_ESCRITA: postgresql+psycopg://assistente_escrita:${SENHA_ESCRITA}@postgres/assistente
+      TZ: America/Sao_Paulo
+      NOTIFICACOES_CANAL: telegram
+      FILA_TITULAR: ${FILA_TITULAR:-}
+      VAULT_PATH: /vault
+    volumes:
+      # Resumo da manha (Ficha 13): so a pasta da nota onde-parei, so leitura.
+      - /srv/assistente/vault/00-inbox:/vault/00-inbox:ro
+    command: ["python", "-m", "assistente.notificacoes", "vigiar"]
+    dns: [1.1.1.1, 8.8.8.8]
+
+  # Integrador no i7 (2026-12-20): faz o papel que era do Mac nos trabalhos remotos. Sem rede: só o socket da porta.
+  integrador-fila:
+    image: fila-integrador:2
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
     read_only: true
+    tmpfs: ["/tmp:exec"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    restart: unless-stopped
+    env_file: [/srv/assistente/fila-integrador.env]
+    volumes:
+      - /srv/fila/run:/fila/run
+      - /srv/assistente/fila-base:/base:ro
+      - fila-integrador:/estado
+    depends_on:
+      porta-fila: { condition: service_started }
+
+volumes:
+  fila-integrador: {}
 ```
 
 ```bash

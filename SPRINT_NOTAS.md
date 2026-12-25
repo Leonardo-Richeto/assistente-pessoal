@@ -2,16 +2,28 @@
 
 Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é público.
 
-## Estado em 2026-12-25
+## Estado em 2026-12-25, 16:00
 
-- Execução em andamento. O estado de cada passo está na tabela do `SPRINT.md`; o que foi feito, no `SPRINT_HISTORICO.md`.
-- O código chega ao i7 e à base da fila por `git bundle`. O push está bloqueado no modo automático: fica para o Leonardo.
-- `git archive` e o `tar` do Mac: use `git archive`. O `tar` cria arquivos `._*`, que quebram o Alembic no Linux.
-- Suíte: `cd servidor && PYTHONPATH=. uv run pytest -q -n 6` (SQLite, 1 min) e o Compose de teste (Postgres, 75 s).
-- Na VM há 12 contêineres antigos do agente WhatsApp (`tarefa-att-*`), que ocupam perto de 1,9 GB. Não são desta sprint.
-- Só o Leonardo consegue: a senha do sudo no i7 (A1) e a chave do age (A3).
+- Todos os passos estão no ar no i7, com o banco na 0015. Falta medir o que depende de data (prompt abaixo).
+- O push está bloqueado no modo automático: fica para o Leonardo.
+- Os três arquivos `SPRINT*.md` só saem com o ok do Leonardo, depois das conferências.
 
-## Prompt para o chat de execução
+## Prompt das conferências (2026-12-26 e 2026-12-27)
+
+```text
+Feche a sprint do assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md.
+Objetivo: conferir o que dependia de data. O acesso ao i7 é por SSH.
+1. Em 2026-12-26: confira em /srv/assistente/resultados os JSON dos backups da madrugada (assistente, paperless, fotos).
+   Se estiverem bons, acrescente os três nomes em ALERTAS_BACKUPS no .env do i7 (copie o .env antes) e recrie workers.
+2. Em 2026-12-26: confira na tabela notificacoes se o aviso do tipo manha saiu às 06:30. Se saiu, marque a 9.1 no PLANO.md.
+3. Em 2026-12-27: leia no CSV do smartd as partidas do HD (atributo 4). Eram 32295 em 2026-12-25 às 14:39; antes, cerca
+   de 500 por dia. O alerta disco_partidas deve se resolver sozinho.
+4. Confira se as sessões novas chegam com ativo_min preenchido.
+Pronto: tabela do SPRINT.md, PLANO.md e vault atualizados. Depois peça o ok para apagar os SPRINT*.md.
+Restrições: sem push pelo Claude; não mude horários; nada apagado sem o ok. Modelo: Sonnet, effort médio.
+```
+
+## Prompt da execução (já rodado em 2026-12-25)
 
 ```text
 Execute a sprint do assistente-pessoal, na branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md.

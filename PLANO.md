@@ -270,8 +270,8 @@ para a Fase 6b (fábrica de ferramentas).
 Um direcionador que cobra o Leonardo para ficar na linha, como um treinador. Fica para o fim porque depende de
 canais e dados que ainda não existem: 5.2 (`resumo_periodo`), Fase 5b (saúde e treino), Fase 6 (WhatsApp e avisos
 da 6.4), fonte de investimentos (ainda sem item) e mais de um meio de enviar a mensagem. Rascunho: Ficha 13.
-- [ ] 9.1 (era 5.1) Resumo da manhã todo dia às 06:30, por regra no i7 e pelo Telegram, com valores (Ficha 13, mudança de 2026-12-25; passo C8 da sprint)
-- [ ] 9.2 (2026-12-25: vira metas e revisão da semana, Ficha 25; passo C9 da sprint) (era 5.3) Cobranças: hábito parado há tempo demais (treino, estudo, iFood demais, sem investir) vira uma
+- [ ] 9.1 (era 5.1) Resumo da manhã todo dia às 06:30, por regra no i7 e pelo Telegram, com valores (Ficha 13, mudança de 2026-12-25; no ar no i7, passo C8 da sprint; marcar depois do 1º envio, 2026-12-26 06:30)
+- [x] 9.2 (2026-12-25: virou metas e revisão da semana, Ficha 25; no ar no i7, passo C9 da sprint) (era 5.3) Cobranças: hábito parado há tempo demais (treino, estudo, iFood demais, sem investir) vira uma
   linha que cobra. Fonte no banco e limite por hábito; ficha própria antes (Ficha 13 § Depois)
 - [ ] 9.3 (2026-12-25: o meio é o Telegram; WhatsApp arquivado) Meios de envio: WhatsApp (6.4) e outros; escolher por mensagem. Ficha antes
 
@@ -311,7 +311,7 @@ Docker Compose próprio em `cameras/`, gravações em `/srv/cameras` no SSD.
 - [ ] 11.4 (adiada, Leonardo, 2026-11-22: fora de casa usa o app Mibo; entra na ideia do acesso externo único) Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
 - [x] 11.6 (Leonardo, 2026-12-22) 2 dias de contínuo no SSD e 15 dias no HD de 500 GB: `copiar-hd.sh` de hora em hora,
   `juntar.sh` para ver os dias do HD, conferência com o HD (Ficha 18, regras 3, 6 e 7). Roteiro: IMPLANTACAO C5
-- [ ] 11.5 (Ficha 25; passo C5 da sprint) Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
+- [x] 11.5 (Ficha 25; no ar no i7 em 2026-12-25, passo C5 da sprint) Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
 
 ## Fase 12 — Alexa (Leonardo, 2026-12-04)
 Echo Dot 4ª geração (B7W64E). Saída (falar, tocar música) pelo Home Assistant com Alexa Media Player; entrada por
@@ -339,7 +339,7 @@ Ficha 23. Ferramentas de monitorar e controlar o i7, sem comando livre. Passo a 
 - [ ] ⚑ 13.2 (2026-12-25: no ar no i7; falta só o teste pelo app) Leonardo: deploy no i7 (`CONTROLE_TOKEN`, perfil `controle`) e teste pelo app
 - [ ] ⚑ 13.3 Leonardo: BIOS "After Power Loss = Power On" e o teste da tomada pela Alexa (`docs/CONTROLE.md`)
 - [x] 13.4 Pluggy: pendente entra (cartão até a fatura fechar) e releitura de 45 dias (Ficha 10, regras 5 e 10, 2026-12-05)
-- [ ] 13.5 (Ficha 25; passo C1 da sprint) Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
+- [x] 13.5 (Ficha 25; no ar no i7 em 2026-12-25, passo C1 da sprint) Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
 
 ## Melhorias anotadas (Leonardo, 2026-10-18)
 Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 de `decisoes-do-vault`): campo

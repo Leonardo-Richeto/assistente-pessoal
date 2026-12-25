@@ -77,3 +77,12 @@ Um bloco por passo feito, do mais novo para o mais antigo.
   contêiner de avisos recebe só `vault/00-inbox`, só leitura. Entregas e horas numa linha cada; uma próxima ação por projeto.
 - **Fora do repo:** `compose.fila.yml` ganhou `VAULT_PATH` e o volume (cópia `.antes-lote3`).
 - **Voltar:** imagens `assistente-*:antes-lote3`.
+
+## Lote 4 (2026-12-25, 15:44)
+
+- **C9:** trabalho 19, revisado sem mudança; banco na 0015; `verificar.sh` tudo ok. Backup antes: 15:44. Subiu junto a versão
+  curta do resumo da manhã.
+- **Verificado:** SQLite 1.480 passaram, Postgres 1.534. No i7, só leitura: as três metas medem sem erro e dizem "sem dado".
+- **Não verificado:** a mensagem real de domingo. Ela só sai com uma meta criada.
+- **Horas por projeto:** só as sessões encerradas depois das 14:51 de 2026-12-25 têm tempo ativo.
+- **Voltar:** imagens `assistente-*:antes-lote4`.

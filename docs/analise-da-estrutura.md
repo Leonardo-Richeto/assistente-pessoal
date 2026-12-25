@@ -7,10 +7,11 @@ de uso pessoal ficam no vault.
 
 A base é boa e segura: vale continuar nela, sem reescrever. O problema não está na arquitetura. Está em três pontos:
 
-1. **O sistema falhava em silêncio.** Duas tarefas do i7 falhavam toda madrugada e ninguém soube. Os avisos gerais (C1)
-   são o passo que mais muda isso.
+1. **O sistema falhava em silêncio.** Duas tarefas do i7 falhavam toda madrugada e ninguém soube. Os avisos gerais (C1),
+   no ar desde 2026-12-25, são o passo que mais muda isso.
 2. **A maior parte do código cuida de desenvolver o assistente, não de usá-lo.** A fila é a maior área do servidor.
-3. **A cópia de segurança tem um só lugar**, num disco com alerta de SMART, e o último ensaio de restauração é de 2026-10-24.
+3. **A cópia de segurança tem um só lugar**, num disco com alerta de SMART. O ensaio de 2026-12-25 mostrou que o
+   pacote restaura inteiro.
 
 ## Como está montado
 
@@ -51,7 +52,7 @@ ferramenta → banco ou peça pronta.
 ## Problemas que ficam, por importância
 
 1. **Uma cópia só dos backups.** O pacote já é cifrado, então um segundo lugar não precisa ser de confiança. A decisão atual
-   é não ter segunda cópia. O ensaio de restauração (A3) diminui o risco de descobrir tarde um pacote ruim.
+   é não ter segunda cópia. A chave que abre o pacote também precisa de uma cópia fora do Mac: sem ela, nenhum backup abre.
 2. **O aceite do integrador roda código da entrega ao lado do token da porta.** O código vem de um modelo que lê texto do
    repositório. Hoje o contêiner não tem rede e a entrega nunca entra sozinha. O certo é rodar o aceite em outro contêiner,
    sem o token e sem o estado dos outros projetos.
@@ -61,13 +62,13 @@ ferramenta → banco ou peça pronta.
    repositório público e avisaria antes do deploy.
 5. **As duas instâncias andam em versões diferentes.** A da Nathalia está cerca de três semanas atrás. Correção de
    segurança precisa chegar às duas.
-6. **Configuração fora do repositório.** `compose.fila.yml` só existe no i7. Um modelo sem segredo no repositório evita
-   refazer de memória.
+6. **Configuração fora do repositório.** `compose.fila.yml` só existe no i7. Desde 2026-12-25 o backup o leva, e
+   `docs/fila-execucao.md` 3.4 tem o modelo atual.
 7. **`banco.py` (853 linhas) e `trabalhos.py` (1.378) concentram muito.** Não vale parar para dividir. Cada assunto novo entra
    em módulo próprio, como o C3 faz com `recorrentes.py`.
 8. **`revisao_fila.py` e `metricas_fila.py` (543 linhas) não rodam em produção.** Se a medição das cinco entregas (P10) não
    começar até o fim de janeiro de 2027, o melhor é arquivar os dois.
-9. **Estados antigos no i7.** Há nove cópias velhas do `.env` ao lado do atual, todas com segredos.
+9. **Estados antigos no i7.** Há 11 cópias velhas do `.env` ao lado do atual, todas com segredos.
 
 ## Direção recomendada
 
