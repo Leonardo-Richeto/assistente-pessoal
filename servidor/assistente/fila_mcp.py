@@ -17,7 +17,6 @@ from .alertas import LEITURAS_ALERTAS
 from .config import Config
 from .db import Bancos
 from .modelos import PROJETO_FILA
-from .modelos import PROJETO_FILA as PROJETO  # nome antigo, usado nos testes
 from .modelos import MOTIVO_SUBSTITUIDO, Auditoria, PlanoVersao, Trabalho, TrabalhoDecisao, TrabalhoEvento
 
 LEITURAS_FILA = {"consultar_fila", "consultar_entrega", "consultar_eventos", "consultar_pendencias"}

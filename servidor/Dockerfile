@@ -1,5 +1,5 @@
 # Alvos: `teste` (suíte, docker-compose.teste.yml) e `producao` (o padrão, por ser o último).
-FROM python:3.12-slim AS base
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
 
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
@@ -14,7 +14,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm git util-linux \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 /uv /usr/local/bin/uv
 
 # Peças prontas com versão fixada. Para atualizar: leia o changelog e mude aqui.
 RUN npm install -g @bitbonsai/mcpvault@0.16.0 \

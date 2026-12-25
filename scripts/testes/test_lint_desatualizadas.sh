@@ -20,10 +20,10 @@ printf '%s\n' 'import sys' 'print("Lint falso")' 'print("Notas: 1")' 'print("Res
   > "$RAIZ/vault/90-meta/lint-do-vault.py"
 
 # `docker` falso: guarda os argumentos e responde conforme DOCKER_FALSO (linha | vazio | erro).
-mkdir -p "$RAIZ/bin"
+mkdir -p "$RAIZ/bin" "$RAIZ/app"
 cat > "$RAIZ/bin/docker" <<EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$RAIZ/docker-args"
+printf '%s\n' "\$(basename "\$PWD"): \$*" >> "$RAIZ/docker-args"
 case "\${DOCKER_FALSO:-}" in
   linha) echo "$LINHA" ;;
   vazio) ;;
@@ -34,7 +34,7 @@ chmod +x "$RAIZ/bin/docker"
 
 # Roda o marcas-desatualizadas.sh com o docker falso; imprime o código de saída.
 marcas() {  # <pasta> <DOCKER_FALSO>
-  PATH="$RAIZ/bin:$PATH" DOCKER_FALSO="$2" ASSISTENTE_DIR=/srv/assistente/app LINT_DIR="$RAIZ/$1" \
+  PATH="$RAIZ/bin:$PATH" DOCKER_FALSO="$2" ASSISTENTE_DIR="$RAIZ/app" LINT_DIR="$RAIZ/$1" \
     bash "$MARCAS_SH" >/dev/null 2>&1
   echo $?
 }
@@ -56,7 +56,7 @@ codigo="$(marcas m-linha linha)"
 arq="$RAIZ/m-linha/marcas.md"
 if [ "$codigo" -ne 0 ]; then falhou "marcas com linha, código $codigo (esperado 0)"
 elif [ "$(cat "$arq")" != "$LINHA" ]; then falhou "marcas com linha, conteúdo: $(cat "$arq")"
-elif ! grep -qxF "compose --project-directory /srv/assistente/app exec -T servidor python -m assistente.desatualizadas" \
+elif ! grep -qxF "app: compose exec -T servidor python -m assistente.desatualizadas" \
        "$RAIZ/docker-args"; then falhou "comando do docker diferente: $(cat "$RAIZ/docker-args")"
 elif [ "$(sobras m-linha)" -ne 0 ]; then falhou "marcas com linha, sobrou .parcial"
 elif [ "$(stat -f %Lp "$arq" 2>/dev/null || stat -c %a "$arq")" != "644" ]; then falhou "marcas.md sem modo 644"

@@ -44,6 +44,9 @@ from .modelos import PROJETO_FILA, Auditoria, PlanoVersao, Trabalho, TrabalhoArt
 log = logging.getLogger("assistente.porta_fila")
 
 FERRAMENTA = "porta_fila"
+# Só leem: as máquinas perguntam a cada 10 s, e auditar isso dava 35 mil linhas por dia (2026-12-25). Reserva sem
+# trabalho também não vira linha. Toda recusa e tudo que muda a fila continuam auditados.
+CONSULTAS = frozenset({"minhas_reservas", "estado"})
 MAX_ARTEFATO = 32 * 1024 * 1024
 MAX_PEDIDO = MAX_ARTEFATO * 4 // 3 + 64 * 1024  # base64 do maior artefato e folga para o envelope
 MAX_ARTEFATOS_POR_TRABALHO = 20
@@ -243,7 +246,8 @@ class Porta:
                 raise Recusa("dados_invalidos", "Dados fora do formato da ação.") from None
             trabalho_id = getattr(dados, "trabalho_id", None)
             resultado = getattr(self, f"_{acao}")(maquina, dados)
-            self._auditar(maquina, acao, "ok", "autorizado", trabalho_id)
+            if not (acao in CONSULTAS or (acao == "reservar" and resultado is None)):
+                self._auditar(maquina, acao, "ok", "autorizado", trabalho_id)
             return _linha({"ok": True, "dados": resultado})
         except Recusa as r:
             return self._negar(maquina, acao, r.codigo, str(r), trabalho_id)

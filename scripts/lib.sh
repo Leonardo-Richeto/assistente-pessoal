@@ -119,6 +119,25 @@ dc() {
     --env-file "$(caminho_docker "$ENV_FILE")" "$@"
 }
 
+# Configuração que mora ao lado do .env, fora do repositório (fila de desenvolvimento e avisos): o COMPOSE_FILE aponta
+# para ../compose.fila.yml, que lê os *.env. Cópias antigas (*.antes-*) ficam de fora.
+empacotar_config() {  # <home> <arquivo.tar>; sem nada para levar, não cria o tar
+  local lista
+  lista="$(cd "$1" && find . -maxdepth 1 -type f \( -name 'compose.*.yml' -o -name '[!.]*.env' \) | sed 's|^\./||' | sort)" || return 1
+  [ -n "$lista" ] || return 0
+  printf '%s\n' "$lista" | tar -C "$1" -cf "$2" -T -
+}
+
+restaurar_config() {  # <arquivo.tar> <home>; não troca arquivo que já existe
+  local nome nomes
+  nomes="$(tar -tf "$1")" || return 1
+  while IFS= read -r nome; do
+    case "$nome" in ""|*/*|.*) return 1 ;; esac
+    [ ! -e "$2/$nome" ] || continue
+    tar -C "$2" -xf "$1" "$nome" && chmod 600 "$2/$nome" || return 1
+  done <<<"$nomes"
+}
+
 # docker compose quieto; se falhar, mostra as últimas linhas da saída.
 dc_quieto() {
   local saida

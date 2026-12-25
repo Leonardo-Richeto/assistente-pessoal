@@ -403,7 +403,8 @@ async def test_controles_mcp_com_papeis_postgres(amb, monkeypatch):
 
     from assistente import registro
     from assistente.controle_fila import registrar_controles
-    from assistente.fila_mcp import PROJETO, registrar_consultas
+    from assistente.fila_mcp import registrar_consultas
+    from assistente.modelos import PROJETO_FILA as PROJETO
 
     app = FastMCP("piloto")
     monkeypatch.setattr(registro, "get_access_token", lambda: SimpleNamespace(claims={"identidade": amb.titular}))

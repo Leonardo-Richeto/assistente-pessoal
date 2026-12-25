@@ -19,8 +19,9 @@ mkdir -p "$LINT_DIR" || { log "ERRO: não consegui criar $LINT_DIR."; exit 2; }
 PARCIAL="$(mktemp "$LINT_DIR/marcas.md.parcial.XXXXXX")" || { log "ERRO: não consegui gravar em $LINT_DIR."; exit 2; }
 trap 'rm -f "$PARCIAL"' EXIT
 
-docker compose --project-directory "$ASSISTENTE_DIR" exec -T servidor \
-  python -m assistente.desatualizadas >"$PARCIAL"  # o stderr vai para o journal do serviço
+# De dentro da pasta: os caminhos relativos do COMPOSE_FILE valem a partir da pasta atual, não do --project-directory.
+(cd "$ASSISTENTE_DIR" && docker compose exec -T servidor \
+  python -m assistente.desatualizadas) >"$PARCIAL"  # o stderr vai para o journal do serviço
 CODIGO=$?
 if [ "$CODIGO" -ne 0 ]; then
   echo "AVISO: não consegui consultar as marcas ($CODIGO)." >"$PARCIAL"

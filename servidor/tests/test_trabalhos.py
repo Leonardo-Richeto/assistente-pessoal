@@ -1429,7 +1429,8 @@ async def test_consultas_mcp_papeis_postgres(amb, monkeypatch):
     from fastmcp import Client, FastMCP
 
     from assistente import registro
-    from assistente.fila_mcp import PROJETO, registrar_consultas
+    from assistente.fila_mcp import registrar_consultas
+    from assistente.modelos import PROJETO_FILA as PROJETO
 
     app = FastMCP("piloto")
     monkeypatch.setattr(registro, "get_access_token",

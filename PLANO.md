@@ -429,7 +429,7 @@ hábitos marcar (3 a 5).
 - [ ] P10 real — medir a linha de base e as cinco entregas reais (`origem="medida"`).
 - [x] P11.1 (Leonardo, 2026-12-22: qualquer projeto) Servidor e porta aceitam os projetos de `FILA_PROJETOS`:
   `enfileirar_plano(projeto=...)`, consultas e controles nos projetos cadastrados, `reservar(projeto=...)` na porta.
-- [ ] P11.2 (2026-12-25: em código, com revisão independente; falta o ensaio em produção, passo B3 da sprint) Perfil por projeto no integrador do i7 e no executor da VM (base em `/srv/assistente/fila-base/<projeto>`,
+- [x] P11.2 (2026-12-25: em produção, com revisão independente e um trabalho de cada projeto) Perfil por projeto no integrador do i7 e no executor da VM (base em `/srv/assistente/fila-base/<projeto>`,
   comando de teste da VM, aceite do i7, `.env` fictício). Hoje `retomada.py` e `integrador.sh` só conhecem o agente
   WhatsApp. Fazer junto com o primeiro projeto novo no i7.
 - [ ] P11.3 Projetos do Mac e do PC do trabalho no i7 (depois da viagem): repo Git de cada um no i7, perfil (P11.2) e

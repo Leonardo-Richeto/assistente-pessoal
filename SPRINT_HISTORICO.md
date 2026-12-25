@@ -8,6 +8,8 @@ Um bloco por passo feito, do mais novo para o mais antigo.
   `fila-integrador:2`; VM com executor novo, `perfis` e a imagem `fila-teste-assistente:1`.
 - **Verificado:** `verificar.sh` tudo ok; aceite dentro da imagem do integrador: 1.239 passaram em 153 s, sem rede; teste do
   supervisor na VM: 1.239 passaram em 154 s.
+- **Ensaios:** trabalho 10 (assistente: suíte com Postgres na VM, 1.287 passaram) e 11 (agente: 1.419 passaram), concluídos
+  entre 12:46 e 12:57, com aviso no Telegram. Um trabalho pequeno leva perto de 9 min, quase tudo teste.
 - **Voltar:** `.env.antes-b3`, `fila.env.antes-b3`, `compose.fila.yml.antes-b3`, imagens `:antes-sprint`, `fila-integrador:1` no i7;
   `~/bin/antes-b3` na VM.
 

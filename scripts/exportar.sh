@@ -16,6 +16,7 @@
 #   sessoes.tar     <home>/data/sessoes (login OAuth e, no futuro, outras sessões)
 #   tailscale.tar   <home>/data/tailscale (identidade do nó; o importar só usa se pedirem)
 #   env             o .env
+#   config.tar      compose.*.yml e *.env ao lado do .env (fila de desenvolvimento e avisos), se houver
 #   segredos.env    SEGREDOS_ARQUIVO, se preenchido (Ficha 20; o importar não restaura: copie à mão)
 #   casa.tar        CASA_CONFIG, se preenchido: configuração do Home Assistant, com o login da Amazon (Ficha 21), sem
 #                   histórico, logs e backups dele; o importar não restaura: extraia à mão em ${CASA_HOME}/config
@@ -33,7 +34,7 @@ while [ "$#" -gt 0 ]; do
     --destino) DESTINO="${2:-}"; shift 2 || falha "--destino precisa de uma pasta." ;;
     --congelar) CONGELAR=1; shift ;;
     --retencao) RETENCAO=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) falha "opção desconhecida: $1 (veja --help)" ;;
   esac
 done
@@ -124,6 +125,7 @@ for sub in sessoes tailscale; do
   fi
 done
 cp "$ENV_FILE" "$TMP/env" || falha "não consegui copiar o .env."
+empacotar_config "$HOME_DIR" "$TMP/config.tar" || falha "não consegui copiar a configuração ao lado do .env."
 SEGREDOS="$(valor_env SEGREDOS_ARQUIVO)"
 if [ -n "$SEGREDOS" ]; then  # Ficha 20: cópia oficial dos segredos de máquina (só na instância do Leonardo)
   cp "$SEGREDOS" "$TMP/segredos.env" || falha "não consegui copiar $SEGREDOS (SEGREDOS_ARQUIVO)."

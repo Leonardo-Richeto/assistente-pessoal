@@ -85,9 +85,21 @@ if [ "$MANTER_ENV" -eq 0 ]; then
   awk -v h="$NOVO_HOME" 'BEGIN{feito=0} /^[[:space:]]*ASSISTENTE_HOME=/{print "ASSISTENTE_HOME=" h; feito=1; next} {print} END{if(!feito) print "ASSISTENTE_HOME=" h}' \
     "$TMP/env" | tr -d '\r' >"$ENV_FILE" || falha "não consegui gravar $ENV_FILE."
   chmod 600 "$ENV_FILE" 2>/dev/null || true
+  # A fila (compose fora do repositório) pede usuário, pastas e imagem próprios: volta depois, à mão.
+  COMPOSE_ANTES="$(valor_env COMPOSE_FILE)"
+  COMPOSE_DEPOIS="$(printf '%s' "$COMPOSE_ANTES" | tr ':' '\n' | grep -v '^\.\./' | paste -sd: -)"
+  if [ "$COMPOSE_ANTES" != "$COMPOSE_DEPOIS" ]; then
+    awk -v v="$COMPOSE_DEPOIS" '/^COMPOSE_FILE=/{print "COMPOSE_FILE=" v; next} {print}' "$ENV_FILE" >"$ENV_FILE.novo" \
+      && chmod 600 "$ENV_FILE.novo" && mv "$ENV_FILE.novo" "$ENV_FILE" || falha "não consegui ajustar o COMPOSE_FILE."
+    aviso "a fila fica desligada. Para voltar: docs/fila-execucao.md, seção 3, e COMPOSE_FILE=$COMPOSE_ANTES no .env."
+  fi
   log ".env do pacote em $ENV_FILE (ASSISTENTE_HOME=$NOVO_HOME)"
 fi
 conferir_env
+if [ -f "$TMP/config.tar" ]; then
+  restaurar_config "$TMP/config.tar" "$HOME_DIR" || falha "não consegui extrair a configuração (config.tar)."
+  log "configuração ao lado do .env no lugar"
+fi
 
 # --- 4. Pastas e Postgres ---------------------------------------------------------------------
 mkdir -p "$HOME_DIR/data/postgres" "$HOME_DIR/data/sessoes/oauth" "$HOME_DIR/data/tailscale" \

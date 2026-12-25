@@ -120,6 +120,10 @@ qualquer máquina com docker, inclusive o Mac.
 
 ## Limites conhecidos
 
+- A fila de desenvolvimento não volta sozinha. O pacote leva `compose.fila.yml` e os `.env` dela (`config.tar`, desde
+  2026-12-25), mas o `importar.sh` sobe sem ela: usuário `fila`, pastas, túnel e imagem do integrador se refazem por
+  `docs/fila-execucao.md`, seção 3. Pacotes mais velhos não têm esses arquivos.
+
 - **Paperless:** é projeto próprio (`paperless/`, Ficha 6), com estado em `/srv/paperless` e backup próprio:
   `paperless/scripts/exportar.sh` (pacote `paperless-AAAAMMDD-HHMM.tar.age`, `document_exporter`, mesma chave do age),
   `importar.sh` e `ensaiar_restauracao.sh`. O pacote do assistente não leva documentos. Migrar o Paperless para outra

@@ -81,10 +81,10 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 | A4 | Atualizar `PLANO.md` e fichas | Mac | Sonnet, médio | — | Feito |
 | B1 | Fila com perfil por projeto (P11.2) | Mac | Opus, alto | — | Verificado |
 | B2 | Suíte com Postgres na VM | Mac | Opus, médio | — | Verificado |
-| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Feito; ensaios rodando |
-| C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Pendente |
-| C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Pendente |
-| C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Pendente |
+| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Verificado |
+| C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Na fila |
+| C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Na fila |
+| C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Na fila |
 | C4 | Saúde do armazenamento | VM, lote 2 | Opus, médio | C1 | Pendente |
 | C5 | Câmera: proteger o HD e avisar falha | VM, lote 2 | Sonnet, médio | C1 | Pendente |
 | C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Pendente |
