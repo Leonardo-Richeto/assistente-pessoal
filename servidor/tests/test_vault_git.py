@@ -651,7 +651,8 @@ async def test_restaurar_com_nota_criada_no_meio(app, raiz, monkeypatch):
     assert (raiz / HORTA).read_text(encoding="utf-8") == "# Criada no Mac\n"
 
 
-@pytest.mark.parametrize("atual", [b"caf\xe9 latin1\n", ("x" * (vault.LIMITE_CONTEUDO + 1)).encode()])
+@pytest.mark.parametrize("atual", [b"caf\xe9 latin1\n", ("x" * (vault.LIMITE_CONTEUDO + 1)).encode()],
+                         ids=["latin1", "grande"])  # sem ids, o conteúdo vira nome e estoura o ambiente no Linux
 async def test_restaurar_com_nota_atual_nao_trocavel(app, raiz, atual):
     inicial = _git(raiz, "rev-parse", "HEAD").strip()
     (raiz / HORTA).write_bytes(atual)

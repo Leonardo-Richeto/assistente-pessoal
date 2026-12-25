@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -34,6 +34,7 @@ from canal import Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: 
 PERMITIDAS = frozenset({"ler_repositorio", "escrever_repositorio", "executar_testes"})
 Fonte = Callable[[str], Tuple[bytes, u.Arquivos, u.Omitidos]]  # base_git → (commit, arquivos, omitidos)
 Teste = Callable[[Path], Tuple[bool, str]]  # pasta de revisão → (passou, resumo curto)
+PARADO = ("pausado", "aguardando")  # espera o titular: outro projeto pode seguir
 
 
 def sha_plano(reserva: dict) -> str:
@@ -55,10 +56,11 @@ def _gravar(p: Path, dados: bytes) -> None:
 class ClienteMac:
     def __init__(self, canal: Canal, titular: str, projeto: str, pasta: Path, fonte: Fonte, teste: Teste, *,
                  destino: str = "vm-dev", dormir: Callable[[float], None] = lambda s: None,
-                 exigir_teste_vm: bool = False):
+                 exigir_teste_vm: bool = False, outros: Optional[Dict[str, Tuple[Fonte, Teste]]] = None):
         self.canal, self.titular, self.projeto, self.fonte, self.teste = canal, titular, projeto, fonte, teste
         self.destino, self.dormir = destino, dormir
         self.exigir_teste_vm = exigir_teste_vm
+        self.outros = dict(outros or {})  # demais projetos: cada um com a sua base e o seu aceite
         self.pasta = pasta
         self.pasta.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -74,12 +76,41 @@ class ClienteMac:
 
     def passo(self) -> str:
         vigentes = self._chamar("minhas_reservas")
-        try:
-            reserva = vigentes[0] if vigentes else self.canal.chamar("reservar")  # reservar não se repete às cegas
-        except ErroTransporte:
-            return "reserva_incerta"  # o próximo passo descobre por `minhas_reservas`
-        if not reserva:
-            return self._pendentes() or "ocioso"
+        parado = erro = None
+        for reserva in vigentes:
+            try:
+                feito = self._tratar(reserva)
+            except (u.UnidadeInvalida, ErroCanal) as e:  # um projeto com problema não segura o outro
+                erro = erro or e
+                continue
+            if feito not in PARADO:
+                return feito
+            parado = parado or feito
+        ocupados = {r["projeto"] for r in vigentes}
+        # Sem reserva: qualquer projeto da porta. Com reserva parada: só os projetos livres, um por vez.
+        filtros = [{"projeto": p} for p in (self.projeto, *self.outros) if p not in ocupados] if vigentes else [{}]
+        for filtro in filtros:
+            try:
+                reserva = self.canal.chamar("reservar", **filtro)  # reservar não se repete às cegas
+            except ErroTransporte:
+                return "reserva_incerta"  # o próximo passo descobre por `minhas_reservas`
+            except ErroCanal as e:
+                if filtro and e.codigo == "projeto_fora":  # configurado aqui, ainda fora de FILA_PROJETOS
+                    continue
+                raise
+            if reserva:
+                return self._tratar(reserva)
+        pendente = self._pendentes({r["trabalho_id"] for r in vigentes})
+        if pendente:
+            return pendente
+        if erro:
+            raise erro
+        return parado or "ocioso"
+
+    def _do_projeto(self, nome: str) -> Tuple[Fonte, Teste]:
+        return (self.fonte, self.teste) if nome == self.projeto else self.outros[nome]
+
+    def _tratar(self, reserva: dict) -> str:
         self._conferir(reserva)
         tid, g = reserva["trabalho_id"], reserva["geracao"]
         try:
@@ -121,16 +152,17 @@ class ClienteMac:
         self._salvar(e)
         return "passagem_confirmada"
 
-    def _pendentes(self) -> Optional[str]:
+    def _pendentes(self, vigentes) -> Optional[str]:
         # Queda depois de gravar o estado e antes de confirmar a passagem: a reserva já não é do Mac.
         for p in sorted(self.pasta.glob("*.json")):
             e = json.loads(p.read_text())
-            if e.get("fase") == "passando":
+            if e.get("fase") == "passando" and e["trabalho_id"] not in vigentes:
                 return self._passar(e)
         return None
 
     def _conferir(self, reserva: dict) -> None:
-        u.exigir(reserva["titular"] == self.titular and reserva["projeto"] == self.projeto, "titular ou projeto")
+        u.exigir(reserva["titular"] == self.titular and (reserva["projeto"] == self.projeto
+                                                         or reserva["projeto"] in self.outros), "titular ou projeto")
         u.exigir(set(reserva["permissoes"]) <= PERMITIDAS, "permissão fora do piloto")
         u.exigir(sha_plano(reserva) == reserva["plano"]["sha256"], "o plano não confere com o hash aprovado")
 
@@ -138,8 +170,8 @@ class ClienteMac:
         tid, g = reserva["trabalho_id"], reserva["geracao"]
         e = self._estado(tid)
         if not e or e.get("geracao") != g:
-            commit, arquivos, omitidos = self.fonte(reserva["base_git"])
-            bruto, sha = u.criar_ida(trabalho_id=tid, geracao=g, projeto=self.projeto,
+            commit, arquivos, omitidos = self._do_projeto(reserva["projeto"])[0](reserva["base_git"])
+            bruto, sha = u.criar_ida(trabalho_id=tid, geracao=g, projeto=reserva["projeto"],
                                      plano_sha256=reserva["plano"]["sha256"], base_git=reserva["base_git"],
                                      commit=commit, arquivos=arquivos, omitidos=omitidos)
             _gravar(self.pasta / f"{tid}-ida.gz", bruto)
@@ -160,7 +192,7 @@ class ClienteMac:
         volta_sha = reserva["passagem"]["artefato_sha256"]
         ida_bruto = (self.pasta / f"{tid}-ida.gz").read_bytes()
         ida = u.abrir(ida_bruto, e["ida_sha"])
-        base = u.conferir_ida(ida, trabalho_id=tid, projeto=self.projeto, base_git=reserva["base_git"],
+        base = u.conferir_ida(ida, trabalho_id=tid, projeto=reserva["projeto"], base_git=reserva["base_git"],
                               plano_sha256=reserva["plano"]["sha256"])
         if e.get("fase") not in ("recebido", "testado") or e.get("geracao_volta") != g:
             artefato = self._chamar("obter_artefato", trabalho_id=tid, sha256=volta_sha)
@@ -189,7 +221,7 @@ class ClienteMac:
             if u.arvore(entradas)[0] != e["arvore"]:
                 self._chamar("falhar", trabalho_id=tid, geracao=g, motivo="A revisão mudou antes do teste do Mac")
                 return "volta_recusada"
-            passou, resumo = self.teste(revisao)
+            passou, resumo = self._do_projeto(reserva["projeto"])[1](revisao)
             e.update(fase="testado", teste_ok=bool(passou), teste_resumo=str(resumo)[:200])
             self._salvar(e)
         if not e["teste_ok"]:
@@ -224,19 +256,26 @@ def main(argv=None) -> int:  # pragma: no cover - uso real no Mac, com git e SSH
     cfg = json.loads(args.config.read_text())
     token = ler_token(Path(cfg["token"]).expanduser())
     canal = Canal(token, comando=cfg["ssh"]) if cfg.get("ssh") else Canal(token, socket_path=Path(cfg["socket"]))
-    repo = Path(cfg["repo"]).expanduser()
-    teste_cmd = list(cfg["teste"])  # comando fixo do Mac, escrito pelo próprio Leonardo (nunca vem da fila)
 
-    def teste(pasta: Path):
-        r = subprocess.run(teste_cmd, cwd=pasta, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
-        if r.returncode == 125:
-            raise ErroTransporte("ambiente de teste do Mac indisponível")
-        return r.returncode == 0, f"saída {r.returncode}"
+    def do_projeto(p: dict) -> Tuple[Fonte, Teste]:
+        repo = Path(p["repo"]).expanduser()
+        comando = list(p["teste"])  # comando fixo, escrito pelo próprio Leonardo (nunca vem da fila)
 
-    cliente = ClienteMac(canal, cfg["titular"], cfg.get("projeto", "agente-whatsapp"),
-                         Path(cfg.get("pasta", "~/.local/state/fila")).expanduser(),
-                         lambda base: u.instantaneo_git(repo, base), teste, destino=cfg.get("destino", "vm-dev"),
-                         exigir_teste_vm=cfg.get("exigir_teste_vm", False))
+        def teste(pasta: Path):
+            r = subprocess.run(comando, cwd=pasta, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+            if r.returncode == 125:
+                raise ErroTransporte("ambiente de teste do Mac indisponível")
+            return r.returncode == 0, f"saída {r.returncode}"
+        return (lambda base: u.instantaneo_git(repo, base)), teste
+
+    # "projetos": {nome: {"repo", "teste"}}; sem ele, o formato antigo com um projeto só.
+    projetos = cfg.get("projetos") or {cfg.get("projeto", "agente-whatsapp"): cfg}
+    todos = {nome: do_projeto(p) for nome, p in projetos.items()}
+    principal = next(iter(todos))
+    fonte, teste = todos.pop(principal)
+    cliente = ClienteMac(canal, cfg["titular"], principal, Path(cfg.get("pasta", "~/.local/state/fila")).expanduser(),
+                         fonte, teste, destino=cfg.get("destino", "vm-dev"),
+                         exigir_teste_vm=cfg.get("exigir_teste_vm", False), outros=todos)
     with (cliente.pasta / ".cliente.lock").open("a") as trava:
         try:
             fcntl.flock(trava.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

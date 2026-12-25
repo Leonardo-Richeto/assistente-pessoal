@@ -293,3 +293,18 @@ def test_porta_sem_fila_projetos_fica_no_agente_whatsapp(tmp_path):
     env = {"PORTA_FILA_ATIVA": "true", "FILA_TITULAR": "dono@example.invalid", "PORTA_FILA_ARTEFATOS": str(tmp_path),
            "PORTA_FILA_MAQUINAS": f"vm-dev=executor:{TOKEN_VM}"}
     assert P.ConfigPorta.do_ambiente(env).projetos == (PROJETO_FILA,)
+
+
+def test_porta_limite_de_reservas_vale_por_projeto(amb, tmp_path):
+    cfg = P.ConfigPorta(amb.titular, P.interpretar_maquinas(f"mac=integrador:{TOKEN_MAC}"), tmp_path / "artefatos",
+                        projetos=("agente-whatsapp", "curriculo"))
+    porta = P.Porta(amb.fila.bancos, cfg, fila=amb.fila)
+    for nome in ("agente-whatsapp", "agente-whatsapp", "curriculo"):
+        amb.projeto = nome
+        amb.pedido(plano_sintetico(amb, plano="p-" + nome)[0])
+    assert chamar(porta, TOKEN_MAC, "reservar")["projeto"] == "agente-whatsapp"
+    with pytest.raises(ErroCanal, match="limite_concorrencia"):
+        chamar(porta, TOKEN_MAC, "reservar", projeto="agente-whatsapp")
+    assert chamar(porta, TOKEN_MAC, "reservar")["projeto"] == "curriculo"  # o projeto livre segue
+    with pytest.raises(ErroCanal, match="limite_concorrencia"):
+        chamar(porta, TOKEN_MAC, "reservar")

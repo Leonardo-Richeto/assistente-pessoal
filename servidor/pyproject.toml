@@ -17,7 +17,7 @@ dependencies = [
 assistente = "assistente.servidor:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.6"]
 
 [build-system]
 requires = ["hatchling"]

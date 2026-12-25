@@ -533,3 +533,124 @@ def test_verificador_da_vm_docker_fora_e_transitorio_e_imagem_invalida_recusa(tm
         X.verificador({"imagem": "img:1"}, lambda c, **k: _saida(125, ""))(tmp_path, "t")
     with pytest.raises(u.UnidadeInvalida):
         X.verificador({"imagem": "img;rm -rf /"}, lambda c, **k: _saida(0, ""))(tmp_path, "t")
+
+
+# ---------------------------------------------------------------- perfis e dois projetos (P11.2)
+
+OUTRO = "projeto-dois"
+
+
+@pytest.fixture
+def dois(p7):
+    """A mesma fila com dois projetos; o segundo tem perfil, base e aceite próprios."""
+    p7.porta.cfg.projetos = (PROJETO_FILA, OUTRO)
+    p7.testes = []
+
+    def enfileirar(projeto, plano):
+        return Pedido(p7.amb.titular, plano, 1, p7.base, "Subir o contador.", TODAS, projeto).confirmar(p7.amb.fila)["id"]
+    p7.pedir = enfileirar
+    fonte = p7.mac().fonte
+
+    def aceite(pasta):
+        p7.testes.append(OUTRO)
+        return (pasta / "contador").read_text() == "2", "aceite do segundo"
+    p7.integrador = lambda **o: p7.mac(outros={OUTRO: (fonte, aceite)}, **o)
+    p7.perfis = {PROJETO_FILA: X.Perfil(),
+                 OUTRO: X.Perfil(env_ficticio="COMPOSE_FILE=docker-compose.teste.yml\n", testar_durante=True,
+                                 verificar=lambda repo, tarefa: (True, "suíte do segundo"),
+                                 modelo=("claude-sonnet-5-6", "medium"), modelos={"c1": ("claude-opus-5-6", "high")})}
+    return p7
+
+
+def _tarefa(tid):
+    return next(d for d in r.ROOT.glob(f"fila-{tid}-g*") if d.is_dir())
+
+
+def test_dois_projetos_do_pedido_a_entrega_cada_um_com_o_seu_perfil(dois):
+    a, b = dois.pedir(PROJETO_FILA, "plano-a"), dois.pedir(OUTRO, "c1")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    passos = [f() for _ in range(6) for f in (mac.passo, vm.ciclo)]
+    assert dois.amb.estado(a) == dois.amb.estado(b) == "concluido", passos
+    assert dois.testes == [OUTRO]  # o aceite de um não roda no outro
+    ma, mb = r.ler(_tarefa(a)), r.ler(_tarefa(b))
+    assert (ma["modelo"], ma["effort"]) == ("claude-sonnet-5-5", "medium")  # o de antes
+    assert (mb["modelo"], mb["effort"]) == ("claude-opus-5-6", "high")
+    assert (dois.home / "trabalhos" / _tarefa(b).name / "repo" / ".env").read_text().startswith("COMPOSE_FILE=")
+    assert (dois.home / "trabalhos" / _tarefa(a).name / "repo" / ".env").read_text() == u.ENV_FICTICIO
+    assert "run --rm --build tests" in (_tarefa(b) / "pedido.md").read_text()
+
+
+def test_plano_fora_da_lista_de_modelos_usa_o_padrao_do_perfil(dois):
+    assert dois.perfis[OUTRO].do_plano("c99") == ("claude-sonnet-5-6", "medium")
+    assert dois.perfis[PROJETO_FILA].do_plano("c1") == (None, None)
+
+
+def test_trabalho_de_projeto_sem_perfil_e_recusado(dois):
+    tid = dois.pedir(OUTRO, "c1")
+    assert dois.integrador().passo() == "enviado"
+    assert dois.vm().ciclo() == "falhou"  # executor.json antigo: só o agente WhatsApp
+    assert any("sem perfil" in m for m in _motivo(dois, tid))
+    assert not list(r.ROOT.glob("fila-*/execucao.json"))
+
+
+def test_projeto_pausado_na_vm_nao_segura_o_outro(dois):
+    amb = dois.amb
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    assert mac.passo() == "enviado"
+    dois.modo("cair")
+    assert vm.ciclo() == "iniciado" and vm.ciclo() == "executando"
+    b = dois.pedir(OUTRO, "c1")
+    assert mac.passo() == "enviado"
+    amb.fila.pedir_pausa(a, amb.titular)
+    dois.modo("direto")
+    assert vm.ciclo() == "iniciado"  # no mesmo ciclo: aplica a pausa e pega o outro projeto
+    assert r.ler(_tarefa(a))["fase"] == "pausada"
+    assert vm.ciclo() == "devolvido"
+    assert mac.passo() == "concluido"
+    assert (amb.estado(a), amb.estado(b)) == ("aguardando_decisao", "concluido")
+    assert vm.ciclo() == "pausado"  # e continua renovando o parado
+    amb.fila.retomar(a, amb.titular)
+    assert vm.ciclo() == "retomado" and vm.ciclo() == "devolvido"
+    assert mac.passo() == "concluido"
+
+
+def test_projeto_com_problema_no_integrador_nao_segura_o_outro(dois):
+    amb = dois.amb
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    assert mac.passo() == "enviado"
+    assert vm.ciclo() == "iniciado" and vm.ciclo() == "devolvido"
+    volta = next(x for x in _linhas(amb, TrabalhoArtefato, a) if x.direcao == "volta")
+    _estragar(dois.porta.cfg.artefatos / volta.sha256)
+    b = dois.pedir(OUTRO, "c1")
+    for _ in range(4):
+        try:
+            mac.passo()
+        except ErroCanal as e:
+            assert e.codigo == "artefato_alterado"
+        vm.ciclo()
+    assert amb.estado(b) == "concluido" and amb.estado(a) == "reservado"
+
+
+def test_perfis_do_executor_json():
+    antigo = X.ler_perfis({"teste_vm": {"imagem": "img:1"}})
+    assert list(antigo) == [PROJETO_FILA] and antigo[PROJETO_FILA].verificar is not None
+    assert antigo[PROJETO_FILA].env_ficticio == u.ENV_FICTICIO and not antigo[PROJETO_FILA].testar_durante
+    novo = X.ler_perfis({"perfis": {OUTRO: {"env": {"A": "1"}, "modelos": {"c1": ["claude-opus-5-6", "medium"]}}}})
+    assert list(novo) == [OUTRO] and novo[OUTRO].env_ficticio == "A=1\n"
+    assert novo[OUTRO].do_plano("c1") == ("claude-opus-5-6", "medium")
+    for ruim in ({}, {OUTRO: {"comando": "rm"}}, {OUTRO: {"modelos": {"c1": ["x y", "medium"]}}},
+                 {OUTRO: {"modelo": ["claude-opus-5-6", "max"]}}):
+        with pytest.raises(u.UnidadeInvalida):
+            X.ler_perfis({"perfis": ruim})
+
+
+def test_verificador_com_pasta_sem_marca_e_pythonpath(tmp_path):
+    chamadas = []
+    cfg = {"imagem": "img:1", "pasta": "servidor", "testes": "tests", "marca": "", "pythonpath": "."}
+    ok, _ = X.verificador(cfg, lambda c, **k: chamadas.append(c) or _saida(0, "9 passed in 1s\n"))(tmp_path, "t")
+    assert ok and "cd '/tmp/e/servidor'" in chamadas[0][-1] and "'-m' 'unit'" not in chamadas[0][-1]
+    assert "PYTHONPATH=." in chamadas[0] and chamadas[0][-1].endswith("'tests'")
+    with pytest.raises(u.UnidadeInvalida):
+        X.verificador({**cfg, "pasta": "../fora"}, lambda c, **k: _saida(0, ""))(tmp_path, "t")

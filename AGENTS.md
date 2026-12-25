@@ -40,6 +40,8 @@ os compromissos do produto ou os limites de autorização.
 
 ## Testar
 ```bash
-cd servidor && uv run pytest
+cd servidor && PYTHONPATH=. uv run pytest -q -n 6        # SQLite, rápido
+docker compose -f docker-compose.teste.yml -p assistente-teste --profile test run --rm --build tests   # com Postgres
 ```
+Na VM da fila, o segundo comando é `docker compose -p <projeto da tarefa> --profile test run --rm --build tests`.
 Todo comportamento novo ganha teste em `servidor/tests/`, usando `fastmcp.Client` em memória.

@@ -90,7 +90,7 @@ class ConfigPorta:
     titular: str
     maquinas: dict[str, Maquina]
     artefatos: Path
-    max_reservas: int = 1
+    max_reservas: int = 1  # por máquina e por projeto: um projeto parado não segura o outro
     projetos: tuple[str, ...] = (PROJETO_FILA,)
 
     @classmethod
@@ -286,13 +286,13 @@ class Porta:
                 raise Recusa("nao_encontrado", f"Trabalho {trabalho_id} não existe.")
             return t
 
-    def _reservas_da_maquina(self, maquina: Maquina) -> int:
+    def _reservas_da_maquina(self, maquina: Maquina) -> dict[str, int]:
         with self.bancos.leitura() as s:
             # A porta só reserva no escopo dela (titular e projetos fixos), então só esse escopo conta.
-            return s.scalar(select(func.count(Trabalho.id)).where(
+            return dict(s.execute(select(Trabalho.projeto, func.count(Trabalho.id)).where(
                 Trabalho.reservado_por == maquina.nome, Trabalho.titular == self.cfg.titular,
                 Trabalho.projeto.in_(self.cfg.projetos),
-                Trabalho.estado.in_(("reservado", "aguardando_decisao", "incerto"))))
+                Trabalho.estado.in_(("reservado", "aguardando_decisao", "incerto"))).group_by(Trabalho.projeto)).all())
 
     def _arquivo(self, sha: str) -> Path:
         return self.cfg.artefatos / sha
@@ -302,9 +302,11 @@ class Porta:
     def _reservar(self, m: Maquina, d: Reserva):
         if d.projeto is not None and d.projeto not in self.cfg.projetos:
             raise Recusa("projeto_fora", "Projeto fora da fila.")
-        if self._reservas_da_maquina(m) >= self.cfg.max_reservas:
+        seguras = self._reservas_da_maquina(m)
+        projetos = tuple(p for p in ((d.projeto,) if d.projeto else self.cfg.projetos)
+                         if seguras.get(p, 0) < self.cfg.max_reservas)
+        if not projetos:
             raise Recusa("limite_concorrencia", "A máquina já segura o máximo de reservas. Termine ou passe antes.")
-        projetos = (d.projeto,) if d.projeto else self.cfg.projetos
         return self.fila.reservar(m.nome, titular=self.cfg.titular, projeto=projetos,
                                   permitidas=m.permitidas, obrigatorias=m.obrigatorias,
                                   apenas_passagem=m.apenas_passagem)

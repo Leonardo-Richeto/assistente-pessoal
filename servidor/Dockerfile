@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+# Alvos: `teste` (suíte, docker-compose.teste.yml) e `producao` (o padrão, por ser o último).
+FROM python:3.12-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
@@ -22,6 +23,17 @@ RUN npm install -g @bitbonsai/mcpvault@0.16.0 \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
+
+# Suíte: as dependências de teste e o código montado de fora (o .dockerignore tira os testes da imagem).
+FROM base AS teste
+RUN uv sync --frozen --no-install-project
+ENV PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+RUN useradd --create-home --uid 1000 assistente
+USER assistente
+ENTRYPOINT ["bash", "/repo/scripts/testes/suite.sh"]
+CMD ["pytest", "-q", "-n", "auto", "--maxprocesses", "4"]
+
+FROM base AS producao
 COPY . .
 RUN uv sync --frozen --no-dev
 

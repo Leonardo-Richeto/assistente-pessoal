@@ -9,7 +9,7 @@ Ciclo (um por chamada de `ciclo`, o serviço repete a cada 10 s):
    "segue vivo"; reserva perdida (cancelada ou liberada pelo titular): para a tarefa local e não escreve mais nada.
 2. Sem trabalho: confere o disco livre e reserva (a porta só entrega trabalho passado a esta máquina, do titular e do
    projeto fixos, com permissões exatamente iguais às que o retomada.py concede: leitura, edição e testes).
-3. Confere titular, projeto, hash do plano, base, permissões e o artefato da ida (hash, commit → árvore → arquivos).
+3. Confere titular, perfil do projeto, hash do plano, base, permissões e o artefato da ida (hash, commit → árvore → arquivos).
    Qualquer divergência: `falhar` com o motivo, sem trabalhar. Materializa a cópia na base exata, sem commit.
 4. Durante a execução: renova, aplica a pausa no ponto seguro (entre tentativas do retomada), retoma quando o titular
    responde, para se a reserva mudou.
@@ -18,6 +18,9 @@ Ciclo (um por chamada de `ciclo`, o serviço repete a cada 10 s):
 
 Nenhum comando livre: a única execução é a do retomada.py (Claude com ferramentas fixas) e, nos testes, a CLI
 substituta. Nada de push, commit, deploy ou rede além do socket da porta.
+
+O que muda de um projeto para outro (teste, `.env` fictício, modelo) vem do perfil no executor.json da VM, escrito pelo
+dono, nunca da fila. Projeto sem perfil é recusado. Um projeto parado (pausa, pergunta) não segura o outro.
 """
 from __future__ import annotations
 
@@ -32,7 +35,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from dataclasses import dataclass, field
+from typing import Callable, Dict, Optional, Tuple
 
 AQUI = Path(__file__).resolve().parent
 for _p in (AQUI, AQUI.parent / "ferramentas" / "fila"):
@@ -43,10 +47,10 @@ import retomada as r  # noqa: E402
 import unidade as u  # noqa: E402
 from canal import Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: E402
 
-PROJETO = "agente-whatsapp"
 CAPACIDADES = frozenset({"ler_repositorio", "escrever_repositorio", "executar_testes"})
 MIN_LIVRE = 4 * 1024 ** 3  # o retomada e o Compose de teste precisam de folga; abaixo disso não reserva
 INTERVALO_S = 10
+PARADO = {"pausado", "aguardando_decisao", "pausa_aguarda_pergunta"}  # espera o titular: outro projeto pode seguir
 PERDIDA = {"geracao_antiga", "estado_invalido", "executor_errado", "nao_encontrado"}
 QUADRO = (
     "Trabalho {id} da fila de desenvolvimento, plano {plano} v{versao} (hash {hash}).\n"
@@ -73,6 +77,25 @@ def sha_plano(reserva: dict) -> str:
            "base_git": reserva["base_git"], "permissoes": sorted(p["permissoes"]), "conteudo": p["conteudo"]}
     return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
                                      allow_nan=False).encode()).hexdigest()
+
+
+Verificador = Callable[[Path, str], Tuple[bool, str]]
+
+
+@dataclass(frozen=True)
+class Perfil:
+    """O que é próprio de um projeto. `modelos` associa o nome do plano (`c1`) a (modelo, esforço)."""
+    verificar: Optional[Verificador] = None
+    env_ficticio: str = u.ENV_FICTICIO
+    modelo: Tuple[Optional[str], Optional[str]] = (None, None)  # None: o padrão do retomada.py
+    modelos: Dict[str, Tuple[str, str]] = field(default_factory=dict)
+    testar_durante: bool = False  # o Claude roda o Compose de teste enquanto trabalha, além do teste do supervisor
+
+    def do_plano(self, plano: str) -> Tuple[Optional[str], Optional[str]]:
+        return self.modelos.get(plano, self.modelo)
+
+
+PROJETO_PADRAO = "agente-whatsapp"  # executor.json sem "perfis": o comportamento de antes, só este projeto
 
 
 class ExecucaoSystemd:
@@ -132,11 +155,11 @@ class Executor:
     def __init__(self, canal: Canal, titular: str, *, maquina: str = "vm-dev", devolver_para: str = "mac",
                  execucao: Optional[ExecucaoSystemd] = None, dormir: Callable[[float], None] = time.sleep,
                  min_livre: int = MIN_LIVRE,
-                 verificar: Optional[Callable[[Path, str], Tuple[bool, str]]] = None):
+                 verificar: Optional[Verificador] = None, perfis: Optional[Dict[str, Perfil]] = None):
         self.canal, self.titular, self.maquina, self.devolver_para = canal, titular, maquina, devolver_para
         self.execucao = execucao or ExecucaoSystemd()
         self.dormir, self.min_livre = dormir, min_livre
-        self.verificar = verificar
+        self.perfis = perfis if perfis is not None else {PROJETO_PADRAO: Perfil(verificar=verificar)}
         self.estado_dir = r.ROOT / ".fila"
         self.estado_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -162,12 +185,31 @@ class Executor:
     def ciclo(self) -> str:
         """Um passo do serviço. Devolve o que fez (para log e testes)."""
         ativos = list(self._locais())
+        # Todos renovam o contato a cada ciclo. Só com todos parados outro projeto entra: a VM roda um por vez.
+        feitos, erro = [], None
+        for e in ativos:
+            try:
+                feitos.append(self._acompanhar(e))
+            except ErroCanal as recusa:  # recusa num trabalho não segura o outro
+                erro = erro or recusa
+        andando = [f for f in feitos if f not in PARADO]
+        if andando:
+            return andando[0]
+        if erro:
+            raise erro
+        locais = {e["trabalho_id"] for e in ativos}
+        for reserva in self._chamar("minhas_reservas"):
+            if reserva["trabalho_id"] not in locais:  # resposta de `reservar` perdida antes de gravar o estado local
+                return self._adotar(reserva)
         if not ativos:
-            vigentes = self._chamar("minhas_reservas")
-            if vigentes:  # resposta de `reservar` perdida antes de gravar o estado local
-                return self._adotar(vigentes[0])
             return self._reservar()
-        return self._acompanhar(ativos[0])
+        ocupados = {e["reserva"]["projeto"] for e in ativos}
+        for projeto in self.perfis:
+            if projeto not in ocupados:
+                novo = self._reservar(projeto=projeto)
+                if novo != "ocioso":
+                    return novo
+        return feitos[0]
 
     def rodar(self) -> None:  # pragma: no cover - laço do serviço
         while True:
@@ -179,14 +221,18 @@ class Executor:
                 print(f"recusa da porta: {e.codigo}", flush=True)
             self.dormir(INTERVALO_S)
 
-    def _reservar(self) -> str:
+    def _reservar(self, **filtro) -> str:
         livre = shutil.disk_usage(r.HOME).free
         if livre < self.min_livre:
             return "sem_disco"  # limite que não dá para cumprir: não reserva
         try:
-            reserva = self.canal.chamar("reservar")  # sem repetir: uma segunda reserva bateria no limite
+            reserva = self.canal.chamar("reservar", **filtro)  # sem repetir: uma segunda reserva bateria no limite
         except ErroTransporte:
             return "reserva_incerta"  # o próximo ciclo descobre por `minhas_reservas`
+        except ErroCanal as erro:
+            if filtro and erro.codigo == "projeto_fora":  # perfil escrito antes de o projeto entrar em FILA_PROJETOS
+                return "ocioso"
+            raise
         if not reserva:
             return "ocioso"
         return self._adotar(reserva)
@@ -247,10 +293,11 @@ class Executor:
 
     def _preparar(self, e: dict) -> str:
         reserva, tid, g = e["reserva"], e["trabalho_id"], e["geracao"]
+        perfil = self.perfis.get(reserva["projeto"])
         d = r.pasta(e["tarefa"])
         if e["fase"] == "preparando" and not (d / "execucao.json").exists():
             u.exigir(reserva["titular"] == self.titular, "titular divergente")
-            u.exigir(reserva["projeto"] == PROJETO, "projeto divergente")
+            u.exigir(perfil is not None, "projeto sem perfil no executor.json da VM")
             u.exigir(frozenset(reserva["permissoes"]) == CAPACIDADES,
                      "permissões diferentes de leitura, edição e testes: o executor não consegue cumprir o limite")
             u.exigir("criar_commit" not in reserva["plano"]["permissoes"], "plano com commit")
@@ -261,18 +308,18 @@ class Executor:
             artefato = self._chamar("obter_artefato", trabalho_id=tid, sha256=passagem["artefato_sha256"])
             bruto = base64.b64decode(artefato["conteudo_b64"])
             ida = u.abrir(bruto, passagem["artefato_sha256"])
-            base = u.conferir_ida(ida, trabalho_id=tid, projeto=PROJETO, base_git=reserva["base_git"],
+            base = u.conferir_ida(ida, trabalho_id=tid, projeto=reserva["projeto"], base_git=reserva["base_git"],
                                   plano_sha256=reserva["plano"]["sha256"])
             raiz = r.HOME / "trabalhos" / e["tarefa"]
             if raiz.exists():
                 shutil.rmtree(raiz)  # preparação anterior interrompida antes do cadastro: refaz do zero
             raiz.mkdir(parents=True, mode=0o700)
-            repo = u.materializar(base, raiz / "repo", ramo=e["tarefa"])
+            repo = u.materializar(base, raiz / "repo", ramo=e["tarefa"], env_ficticio=perfil.env_ficticio)
             u.inicializar_indice_git(repo, base.omitidos)
             gravar_bytes(self.estado_dir / f"{tid}-ida.gz", bruto)
             pedido = self.estado_dir / f"{tid}-g{g}-pedido.md"
             conteudo = reserva["plano"]["conteudo"]
-            if self.verificar is not None:
+            if perfil.verificar is not None and not perfil.testar_durante:
                 instrucao_teste = "O supervisor executa os testes automaticamente. Termine após editar os arquivos autorizados."
             else:
                 instrucao_teste = ("Ao terminar, execute exatamente este comando de teste já autorizado:\n"
@@ -283,7 +330,8 @@ class Executor:
                                            base=reserva["base_git"], instrucao_teste=instrucao_teste))
             e.update(ida_sha=passagem["artefato_sha256"], repo=str(repo))
             self._salvar(e)
-            r.cadastrar(d, repo, str(pedido))
+            modelo, esforco = perfil.do_plano(reserva["plano"]["plano"])
+            r.cadastrar(d, repo, str(pedido), modelo=modelo, effort=esforco)
         m = r.ler(d)
         self._chamar("associar_sessao", trabalho_id=tid, geracao=g, sessao=m["sessao"])
         self._chamar("evento", trabalho_id=tid, geracao=g, chave=f"inicio-g{g}", tipo="execucao",
@@ -365,7 +413,7 @@ class Executor:
             try:
                 ida_bruto = (self.estado_dir / f"{tid}-ida.gz").read_bytes()
                 ida = u.abrir(ida_bruto, e["ida_sha"])
-                base = u.conferir_ida(ida, trabalho_id=tid, projeto=PROJETO, base_git=reserva["base_git"],
+                base = u.conferir_ida(ida, trabalho_id=tid, projeto=reserva["projeto"], base_git=reserva["base_git"],
                                       plano_sha256=reserva["plano"]["sha256"])
                 m = r.ler(d)
                 total, _, fim, _ = r.resumo(d)
@@ -373,10 +421,12 @@ class Executor:
                 evidencias = [{"tipo": "relatorio", "referencia": f"eventos-sha256:{relatorio}",
                                "resumo": f"sessão {m['sessao']}, {m['tentativas']} tentativa(s), {total} ferramenta(s)"}]
                 repo = Path(e["repo"])
-                if self.verificar is not None:
+                perfil = self.perfis.get(reserva["projeto"])
+                u.exigir(perfil is not None, "projeto sem perfil no executor.json da VM")
+                if perfil.verificar is not None:
                     u.exigir(u.head(repo) == base.base_git, "HEAD diferente da base aprovada")
                     antes, _ = u.ler_copia(repo)
-                    aprovado, resumo = self.verificar(repo, d.name)
+                    aprovado, resumo = perfil.verificar(repo, d.name)
                     u.exigir(aprovado, f"Teste automático da VM falhou: {resumo}")
                     depois, _ = u.ler_copia(repo)
                     u.exigir(antes == depois, "a cópia mudou durante o teste da VM")
@@ -402,14 +452,17 @@ def comando_teste_vm(cfg: dict, repo: Path, nome: str) -> list[str]:
     """Teste automático da VM (evidência que o Mac exige): unitários numa cópia dentro de um contêiner descartável,
     sem rede e sem gravar na cópia. Imagem e testes vêm do executor.json da VM, nunca da fila."""
     imagem, caminho = cfg["imagem"], cfg.get("testes", "tests/unit")
+    pasta, marca = cfg.get("pasta", "."), cfg.get("marca", "unit")  # marca vazia: a suíte inteira do caminho
     u.exigir(re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]{0,127}", imagem), "imagem de teste inválida")
-    pytest = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", cfg.get("marca", "unit"), caminho]
+    u.exigir(pasta == "." or u.conferir_caminho(pasta), "pasta de teste inválida")
+    pytest = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", *(["-m", marca] if marca else []), caminho]
     for item in cfg.get("deselecionar", []):
         pytest += ["--deselect", item]
-    dentro = "cp -R /src /tmp/e && cd /tmp/e && exec " + " ".join(_aspas(p) for p in pytest)
+    dentro = f"cp -R /src /tmp/e && cd {_aspas('/tmp/e/' + pasta)} && exec " + " ".join(_aspas(p) for p in pytest)
     return ["docker", "run", "--rm", "--name", nome, "--pull=never", "--network", "none", "--read-only",
             "--tmpfs", "/tmp:exec", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
+            *(["-e", f"PYTHONPATH={cfg['pythonpath']}"] if cfg.get("pythonpath") else []),
             "--mount", f"type=bind,src={repo},dst=/src,readonly", imagem, "sh", "-c", dentro]
 
 
@@ -417,7 +470,7 @@ def _aspas(texto: str) -> str:
     return "'" + texto.replace("'", "'\"'\"'") + "'"
 
 
-def verificador(cfg: dict, rodar=subprocess.run) -> Callable[[Path, str], Tuple[bool, str]]:
+def verificador(cfg: dict, rodar=subprocess.run) -> Verificador:
     def verificar(repo: Path, tarefa: str) -> Tuple[bool, str]:
         nome = f"teste-{tarefa}-{os.urandom(4).hex()}"
         try:
@@ -435,15 +488,38 @@ def verificador(cfg: dict, rodar=subprocess.run) -> Callable[[Path, str], Tuple[
     return verificar
 
 
+def ler_perfis(cfg: dict) -> Dict[str, Perfil]:
+    """Perfis do executor.json. Sem "perfis", vale o formato antigo: `teste_vm` no topo, só o agente WhatsApp."""
+    if "perfis" not in cfg:
+        teste = cfg.get("teste_vm")
+        return {PROJETO_PADRAO: Perfil(verificar=verificador(teste) if teste else None)}
+    perfis = {}
+    for nome, p in cfg["perfis"].items():
+        desconhecidas = set(p) - {"teste_vm", "env", "modelo", "modelos", "testar_durante"}
+        u.exigir(not desconhecidas, f"perfil {nome} com chave desconhecida: {sorted(desconhecidas)}")
+        pares = [p["modelo"]] if "modelo" in p else []
+        for par in [*pares, *p.get("modelos", {}).values()]:
+            u.exigir(isinstance(par, list) and len(par) == 2 and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,79}", str(par[0]))
+                     and par[1] in ("low", "medium", "high"), f"perfil {nome} com modelo ou esforço inválido")
+        env = p.get("env")
+        perfis[nome] = Perfil(
+            verificar=verificador(p["teste_vm"]) if p.get("teste_vm") else None,
+            env_ficticio=u.ENV_FICTICIO if env is None else "".join(f"{k}={v}\n" for k, v in env.items()),
+            modelo=tuple(p["modelo"]) if "modelo" in p else (None, None),
+            modelos={k: tuple(v) for k, v in p.get("modelos", {}).items()},
+            testar_durante=bool(p.get("testar_durante", False)))
+    u.exigir(perfis, "executor.json sem perfil")
+    return perfis
+
+
 def main(argv=None) -> int:  # pragma: no cover - serviço na VM
     os.umask(0o077)
     cfg = json.loads((Path.home() / ".config" / "fila" / "executor.json").read_text())
     canal = Canal(ler_token(Path.home() / ".config" / "fila" / "token"),
                   socket_path=Path(cfg.get("socket", str(Path.home() / ".fila" / "porta.sock"))))
-    teste = cfg.get("teste_vm")
     Executor(canal, cfg["titular"], maquina=cfg.get("maquina", "vm-dev"),
              devolver_para=cfg.get("devolver_para", "mac"),
-             verificar=verificador(teste) if teste else None).rodar()
+             perfis=ler_perfis(cfg)).rodar()
     return 0
 
 

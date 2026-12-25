@@ -7,9 +7,12 @@ printf '%s\n' "$FILA_TOKEN" > /tmp/fila/token
 unset FILA_TOKEN
 python3 - <<PY > /tmp/fila/i7.json
 import json, os
-print(json.dumps({"titular": os.environ["FILA_TITULAR"], "projeto": "agente-whatsapp",
-  "token": "/tmp/fila/token", "socket": "/fila/run/porta.sock", "repo": "/base/agente-whatsapp",
-  "teste": ["/bin/sh", "/app/aceite.sh"], "pasta": "/estado", "destino": "vm-dev", "exigir_teste_vm": True}))
+# Lista fixa: projeto novo entra aqui, com a base em /base/<nome> e o aceite em /app/aceite-<nome>.sh.
+projetos = {n: {"repo": f"/base/{n}", "teste": ["/bin/sh", f"/app/aceite-{n}.sh"]}
+            for n in ("agente-whatsapp", "assistente-pessoal") if os.path.isdir(f"/base/{n}")}
+print(json.dumps({"titular": os.environ["FILA_TITULAR"], "projetos": projetos,
+  "token": "/tmp/fila/token", "socket": "/fila/run/porta.sock",
+  "pasta": "/estado", "destino": "vm-dev", "exigir_teste_vm": True}))
 PY
 anterior=
 while :; do

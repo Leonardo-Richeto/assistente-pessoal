@@ -248,7 +248,7 @@ def _gravar_objeto(git: Path, sha: str, bruto: bytes) -> None:
         caminho.write_bytes(zlib.compress(bruto))
 
 
-def materializar(base: Base, destino: Path, ramo: str, env_ficticio: bool = True) -> Path:
+def materializar(base: Base, destino: Path, ramo: str, env_ficticio: Optional[str] = ENV_FICTICIO) -> Path:
     """Cria a cópia isolada exatamente na base: arquivos, objetos Git, HEAD no ramo local e `shallow` na base.
     Nenhum commit novo: o HEAD é o próprio commit aprovado. Sem remoto. Pasta nova (nunca sobrescreve)."""
     exigir(_RAMO.fullmatch(ramo), "ramo inválido")
@@ -273,7 +273,7 @@ def materializar(base: Base, destino: Path, ramo: str, env_ficticio: bool = True
     (git / "config").write_text("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n")
     (git / "info" / "exclude").write_text(".env\n")
     if env_ficticio:
-        (destino / ".env").write_text(ENV_FICTICIO)
+        (destino / ".env").write_text(env_ficticio)
     return destino
 
 

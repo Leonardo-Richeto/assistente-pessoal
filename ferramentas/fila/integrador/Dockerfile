@@ -1,9 +1,18 @@
 # Integrador da fila no i7: pega o trabalho, empacota a base, passa à VM, recebe a volta, roda o aceite e conclui.
+# Um ambiente por projeto: o do agente é o Python da imagem; o do assistente fica em /opt/assistente (Python 3.12).
+FROM python:3.12-slim AS assistente
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+WORKDIR /opt/assistente
+COPY assistente/pyproject.toml assistente/uv.lock ./
+ENV UV_PYTHON_INSTALL_DIR=/opt/assistente/python UV_LINK_MODE=copy
+RUN uv sync --frozen --no-install-project --managed-python --python 3.12
+
 FROM python:3.11.16-slim@sha256:da047cb8f9d1d98e5c070f5300ba9f7274e33b8fc0e5be5ed88740aed1b95ba9
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 COPY requirements.lock requirements-test.lock /tmp/
 RUN cd /tmp && python -m pip install --no-cache-dir --require-hashes -r requirements-test.lock && rm /tmp/*.lock
-COPY --chmod=0755 cliente_mac.py unidade.py canal.py integrador.sh aceite.sh /app/
+COPY --from=assistente /opt/assistente /opt/assistente
+COPY --chmod=0755 cliente_mac.py unidade.py canal.py integrador.sh aceite-*.sh /app/
 RUN mkdir -p /estado && chown 986:986 /estado && chmod 0700 /estado
 USER 986:986
 ENTRYPOINT ["/bin/sh", "/app/integrador.sh"]

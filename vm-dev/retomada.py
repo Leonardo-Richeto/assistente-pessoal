@@ -140,7 +140,7 @@ def copiar(d):
     return repo
 
 
-def cadastrar(d, repo, pedido):
+def cadastrar(d, repo, pedido, modelo=None, effort=None):
     repo = Path(repo).resolve(strict=True)
     if not repo.is_relative_to(HOME.resolve()) or repo == HOME or repo.is_relative_to(ROOT):
         raise ValueError("Use uma cópia Git de desenvolvimento no diretório do usuário.")
@@ -151,8 +151,8 @@ def cadastrar(d, repo, pedido):
         raise ValueError("Pedido vazio ou maior que 96 kB.")
     m = dict(repo=str(repo), identidade=identidade(repo), base=git(repo, "rev-parse", "HEAD"),
              sessao=str(uuid.uuid4()), hash=hashlib.sha256(texto.encode()).hexdigest(),
-             modelo=os.environ.get("TAREFA_MODELO", "claude-sonnet-5-5"),
-             effort=os.environ.get("TAREFA_ESFORCO", "medium"), tentativas=0, retornos=0)
+             modelo=modelo or os.environ.get("TAREFA_MODELO", "claude-sonnet-5-5"),
+             effort=effort or os.environ.get("TAREFA_ESFORCO", "medium"), tentativas=0, retornos=0)
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,79}", m["modelo"]) or m["effort"] not in ("low", "medium", "high"):
         raise ValueError("Modelo ou esforço inválido.")
     # mkdir exclusivo: nem uma segunda solicitação nem um diretório legado viram tarefa nova.

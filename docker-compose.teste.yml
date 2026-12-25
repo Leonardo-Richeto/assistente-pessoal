@@ -1,0 +1,47 @@
+# Suíte com Postgres descartável, no Mac ou na VM da fila. Nada aqui toca a stack de verdade: nome, rede e banco próprios.
+#
+#   docker compose -f docker-compose.teste.yml -p assistente-teste --profile test run --rm --build tests
+#   ... tests pytest -q tests/test_banco.py          # só um arquivo
+#   docker compose -f docker-compose.teste.yml -p assistente-teste --profile test rm -sf db-test   # no fim
+#
+# Na VM, o .env fictício da cópia traz COMPOSE_FILE=docker-compose.teste.yml, então o -f não é preciso.
+# Senhas daqui são fictícias. O banco vive em memória (tmpfs) e some com o contêiner.
+
+name: assistente-teste
+
+services:
+  db-test:
+    image: postgres:16.15@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+    profiles: [test]
+    environment:
+      POSTGRES_DB: teste_pg
+      POSTGRES_USER: assistente_dono
+      POSTGRES_PASSWORD: teste
+      SENHA_LEITURA: teste
+      SENHA_ESCRITA: teste
+      TZ: America/Sao_Paulo
+    # Sem fsync: banco de teste, some no fim.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./deploy/postgres/01-papeis.sh:/docker-entrypoint-initdb.d/01-papeis.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U assistente_dono -d teste_pg"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  tests:
+    build:
+      context: ./servidor
+      target: teste
+    profiles: [test]
+    environment:
+      URL_BASE_TESTE: postgresql+psycopg://assistente_dono:teste@db-test
+      TZ: America/Sao_Paulo
+    # Só leitura: a suíte roda numa cópia em /tmp e não suja o repositório.
+    volumes:
+      - .:/repo:ro
+    tmpfs: ["/tmp:exec"]
+    depends_on:
+      db-test: { condition: service_healthy }
