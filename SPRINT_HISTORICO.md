@@ -59,3 +59,13 @@ Um bloco por passo feito, do mais novo para o mais antigo.
 - **C3, corrigido depois de medir com dado real:** a mediana diária deixava a previsão 30% abaixo do real; a média com teto
   no percentil 95 ficou com viés de 0,7% e erro médio de 17%. Assinatura que mudou de preço mais de 20% sumia da lista.
 - **Voltar:** imagens `assistente-*:antes-lote1`, `.env.antes-lote1`. A 0012 só acrescenta.
+
+## Lote 2 (2026-12-25, 14:50)
+
+- **C4, C5 e C6:** trabalhos 15, 16 e 17, revisados e juntados; banco na 0013; `verificar.sh` tudo ok. Backup antes: 14:50.
+- **C4, corrigido na revisão:** o CSV do `smartd` está em hora local, não em UTC. Primeiro alerta real: 542 partidas do HD no
+  último dia medido, enviado ao Telegram. É o efeito antigo do A1 e deve se resolver sozinho.
+- **A1, primeiro sinal:** partidas em 32295 às 14:09 e às 14:39 (antes, cerca de 21 por hora).
+- **C5:** conferência manual ok às 14:52, com 3 trechos lidos pelo `ffprobe`; `camera-conferencia` já em `ALERTAS_BACKUPS`.
+- **C6:** os hooks do Mac apontam para esta pasta e já usam o resumo 3, sem reinstalar.
+- **Voltar:** imagens `assistente-*:antes-lote2` e `.env.antes-lote2`.
