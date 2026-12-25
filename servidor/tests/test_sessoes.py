@@ -444,10 +444,11 @@ def test_migracao_0006_sobe_desce_sem_apagar_e_sobe_de_novo(tmp_path):
     assert {n for n, c in colunas.items() if c["nullable"]} == {"inicio"}
     indices = {i["name"]: (i["column_names"], bool(i["unique"])) for i in inspect(engine).get_indexes("sessoes")}
     assert indices == {"ix_sessoes_sessao_fim": (["sessao", "fim"], True), "ix_sessoes_fim": (["fim"], False)}
-    # A tabela da migração bate com o modelo. (A auditoria da 0001 tem now() de padrão, que o SQLite não tem:
-    # aqui grava só a sessão, com recebido_em explícito como nos outros testes de migração.)
-    with Session(engine) as s, s.begin():
-        s.add(Sessao(**sessoes.validar(resumo()), recebido_em=datetime.now(timezone.utc)))
+    # A tabela aceita um resumo da versão 2. (A auditoria da 0001 tem now() de padrão, que o SQLite não tem: aqui
+    # grava só a sessão, com recebido_em explícito como nos outros testes de migração.) INSERT direto na tabela: o
+    # ORM citaria as colunas da 0013, que ainda não existem aqui; o modelo inteiro é conferido em test_tempo_projetos.py.
+    with engine.begin() as cx:
+        cx.execute(Sessao.__table__.insert().values(**sessoes.validar(resumo()), recebido_em=datetime.now(timezone.utc)))
 
     # Descer não apaga a tabela nem as sessões.
     _alembic(url, "downgrade", "0005")

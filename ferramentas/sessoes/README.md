@@ -7,12 +7,14 @@ padrão, a partir do 3.9 (o `/usr/bin/python3` do Mac serve).
 
 ## O que grava
 
-Um JSON por sessão (`versao_resumo` 2):
+Um JSON por sessão (`versao_resumo` 3):
 
 | Campo | Conteúdo |
 |---|---|
 | `sessao`, `projeto`, `raiz`, `maquina` | id da sessão, nome e caminho da pasta raiz do git, máquina |
 | `inicio`, `fim`, `duracao_min` | horários em UTC e duração |
+| `ativo_min` | minutos ativos: soma dos intervalos de até 15 min entre eventos |
+| `tokens` | por modelo, até 20: `entrada`, `saida`, `cache_leitura` e `cache_escrita` |
 | `titulo` | primeira mensagem digitada pelo dono, 120 caracteres; pula resumo de compactação |
 | `arquivos` | caminhos editados por Write/Edit/MultiEdit/NotebookEdit que deram certo, até 50 |
 | `comandos` | Bash, até 30, só a primeira linha (ver abaixo) |
@@ -20,6 +22,14 @@ Um JSON por sessão (`versao_resumo` 2):
 | `passagem`, `motivo_fim`, `parcial` | se houve passagem, o `reason` do Claude Code, leitura cortada |
 
 Conta também o que os subagentes da sessão fizeram.
+
+Tempo ativo e tokens (versão 3):
+
+- Mais de 15 min entre dois eventos é tempo parado e não conta: a sessão aberta a noite toda não vira 10 h.
+- O transcript repete a mesma mensagem (`message.id`) em várias linhas: os tokens dela contam uma vez.
+- Sem nenhum evento com horário, os dois campos vão nulos.
+- O importador aceita as versões 2 e 3. A sessão da versão 2 fica sem medida. Para a máquina passar a medir, rode
+  `instalar.py` de novo.
 
 Comando guardado:
 

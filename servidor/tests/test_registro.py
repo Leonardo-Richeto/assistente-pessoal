@@ -539,6 +539,7 @@ CLASSIFICACAO_REVISADA = {
     "consultar_desatualizadas": LE,
     "gastos_recorrentes": LE, "previsao_do_mes": LE,  # nossas (banco.py, Passo C3): só lêem
     "consultar_sessoes": LE,  # lê a tabela sessoes (Passo 11); sem comandos
+    "consultar_tempo_projetos": LE,  # soma a tabela sessoes por projeto e semana (Passo C6); só números e nomes
     # Fichas 15 e 16: leem as tabelas de saúde e o banco pela conexão de leitura; sem rota, ECG nem perfil
     "consultar_saude": LE, "resumo_saude": LE, "resumo_periodo": LE,
 }

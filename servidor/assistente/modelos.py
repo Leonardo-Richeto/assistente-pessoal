@@ -129,6 +129,10 @@ class Sessao(Base):
     # O hook leu só parte do transcript (sessão muito grande).
     parcial: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     versao_resumo: Mapped[int] = mapped_column(Integer)
+    # Migração 0013. Nulos = sem medida (resumo da versão 2). `ativo_min` soma só os intervalos de até 15 min entre
+    # eventos; `tokens` é {modelo: {entrada, saida, cache_leitura, cache_escrita}}.
+    ativo_min: Mapped[int | None] = mapped_column(Integer)
+    tokens: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Sincronizacao(Base):
