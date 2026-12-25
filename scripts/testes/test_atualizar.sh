@@ -72,6 +72,6 @@ confere "--so sobe só a escolhida" '[ "$(grep -c "^verificar" "$T/chamadas")" =
 
 commit_novo paperless/y.yml v6
 rodar --so assistente
-confere "mudança no paperless/ só avisa" 'grep -q "paperless/ ou cofre/ mudaram" "$T/saida"'
+confere "mudança no paperless/ só avisa" 'grep -q "paperless/ mudou" "$T/saida"'
 
 [ "$falhas" -eq 0 ] && echo "test_atualizar: ok" || { echo "test_atualizar: $falhas falha(s)"; cat "$T/saida"; exit 1; }
