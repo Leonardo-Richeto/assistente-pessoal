@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 import httpx2
 import pytest
 from fastmcp import Client
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from assistente import vault
@@ -127,6 +128,21 @@ def url(tmp_path):
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     return url
+
+
+@pytest.fixture(autouse=True)
+def _fecha_conexoes():
+    """Cada teste cria várias engines; sem fechar, a suíte paralela estoura o limite de conexões do Postgres."""
+    engines = set()
+
+    def anotar(conexao):
+        engines.add(conexao.engine)
+
+    event.listen(Engine, "engine_connect", anotar)
+    yield
+    event.remove(Engine, "engine_connect", anotar)
+    for engine in engines:
+        engine.dispose()
 
 
 @pytest.fixture
@@ -310,6 +326,111 @@ def test_historico_ignora_compras_e_outros(bancos, url):
     _sincronizar(bancos, ApiFalsa({"conta-cc": [_t("m1", -5, "2026-10-20", "08000000", descricao=loja)]}))
     por_id = {g.id_externo: g.categoria for g in _gastos(url)}
     assert por_id == {"pluggy:velho": "compras", "pluggy:m1": "alimentação"}
+
+
+# ---------------- Correção do dono (regra 7) ----------------
+
+
+def _compra(id, dia="2026-10-26", loja="Loja Ficticia Centro", categoria_id="10000000", valor=20):
+    return _t(id, valor, dia, categoria_id, descricao=loja)
+
+
+def _rodar(bancos, dias, *transacoes):
+    _sincronizar(bancos, ApiFalsa({"conta-cartao": list(transacoes)}), agora=AGORA + timedelta(days=dias))
+
+
+async def _corrigir(url, id_externo, categoria):
+    [gid] = [g.id for g in _gastos(url) if g.id_externo == id_externo]
+    await _chamar(url, "conferir_gastos", itens=[{"id": gid, "categoria": categoria}])
+
+
+def _categorias(url) -> dict[str, str]:
+    return {g.id_externo: g.categoria for g in _gastos(url)}
+
+
+async def test_correcao_vale_para_os_proximos_e_a_ultima_vence(bancos, url):
+    _rodar(bancos, 0)
+    _rodar(bancos, 1, _compra("a1"), _compra("a2"))
+    await _corrigir(url, "pluggy:a2", "lazer")
+    await _corrigir(url, "pluggy:a1", "casa")  # corrigido depois: vence, mesmo sendo o gasto mais antigo
+    # Categoria específica do Pluggy e nome cortado pelo banco no débito: vale a correção.
+    _rodar(bancos, 2, _compra("a3", loja="Compra no débito|LOJA FICTICIA CENT"), _compra("a4", loja="Outra Loja Ficticia"))
+    assert _categorias(url) == {"pluggy:a1": "casa", "pluggy:a2": "lazer", "pluggy:a3": "casa",
+                                "pluggy:a4": "alimentação"}
+    await _corrigir(url, "pluggy:a3", "saúde")
+    _rodar(bancos, 3, _compra("a1"), _compra("a5"))  # a1 relido: o conferido não muda
+    categorias = _categorias(url)
+    assert (categorias["pluggy:a5"], categorias["pluggy:a1"], categorias["pluggy:a2"]) == ("saúde", "casa", "lazer")
+
+
+async def test_correcao_de_gasto_desfeito_nao_conta(bancos, url):
+    _rodar(bancos, 0)
+    _rodar(bancos, 1, _compra("b1"))
+    await _corrigir(url, "pluggy:b1", "lazer")
+    [g] = _gastos(url)
+    await _chamar(url, "desfazer_registro", tipo="gasto", id=g.id)
+    _rodar(bancos, 2, _compra("b2"))
+    assert _categorias(url)["pluggy:b2"] == "alimentação"
+
+
+async def test_parcela_seguinte_nao_e_correcao_nova(bancos, url):
+    _rodar(bancos, 0)
+    _rodar(bancos, 1, _parcela("c1", 50, "2026-10-26", 1, 3, compra="2026-10-26T03:00:00.000Z"),
+           _compra("c2", loja="Loja Sintética"))
+    parcela = next(g for g in _gastos(url) if g.id_externo.endswith(":01"))
+    await _corrigir(url, parcela.id_externo, "lazer")
+    await _corrigir(url, "pluggy:c2", "casa")
+    _rodar(bancos, 2, _compra("c3", loja="Loja Sintética"))
+    assert _categorias(url)["pluggy:c3"] == "casa"
+    # Com a correção de c2 desfeita, sobra só a da parcela; as espalhadas não contam por si.
+    [c2] = [g for g in _gastos(url) if g.id_externo == "pluggy:c2"]
+    await _chamar(url, "desfazer_registro", tipo="gasto", id=c2.id)
+    await _chamar(url, "desfazer_registro", tipo="gasto", id=parcela.id)
+    _rodar(bancos, 3, _compra("c4", loja="Loja Sintética"))
+    assert _categorias(url)["pluggy:c4"] == "alimentação"
+
+
+@pytest.mark.parametrize("loja", ["Mercadolivre*Lojafict", "PAGSEGURO*LOJAFICT", "Transferência enviada pelo Pix",
+                                  "Pagamento de boleto efetuado"])
+async def test_correcao_nao_vale_sem_loja_identificada(bancos, url, loja):
+    _rodar(bancos, 0)
+    _rodar(bancos, 1, _compra("d1", loja=loja))
+    await _corrigir(url, "pluggy:d1", "lazer")
+    _rodar(bancos, 2, _compra("d2", loja=loja))
+    assert _categorias(url)["pluggy:d2"] == "alimentação"
+
+
+async def test_correcao_de_pix_vale_para_o_mesmo_recebedor(bancos, url):
+    def pix(id, nome):
+        return _pix(id, -30, "2026-10-26") | {"description": f"Transferência enviada|{nome}"}
+
+    _rodar(bancos, 0)
+    _sincronizar(bancos, ApiFalsa({"conta-cc": [pix("e1", "Pessoa Ficticia")]}), agora=AGORA + timedelta(days=1))
+    await _corrigir(url, "pluggy:e1", "casa")
+    _sincronizar(bancos, ApiFalsa({"conta-cc": [pix("e2", "Pessoa Ficticia"), pix("e3", "Outro Nome Ficticio")]}),
+                 agora=AGORA + timedelta(days=2))
+    assert _categorias(url) == {"pluggy:e1": "casa", "pluggy:e2": "casa", "pluggy:e3": "transferência"}
+
+
+@pytest.mark.parametrize("descricao,categoria", [
+    ("IOF de compra internacional", "impostos e taxas"),
+    ("Compra no débito|BARBEARIA FICTICIA", "cuidados pessoais"),
+    ("Ficticio Barber Shop", "cuidados pessoais"),
+    ("Salao de Beleza Ficticio", "cuidados pessoais"),
+    ("CabeleireiroFicticio", "cuidados pessoais"),
+    ("Estetica Ficticia", "cuidados pessoais"),
+    ("Manicure Ficticia", "cuidados pessoais"),
+    # Falsos positivos: seguem a tradução do Pluggy ("Shopping" genérico sem palavra conhecida).
+    ("Biofarma Ficticia", "compras"),
+    ("Barberini Ficticio", "compras"),
+    ("Salao de Festas Ficticio", "compras"),
+    ("Salao do Automovel Ficticio", "compras"),
+    ("Estetica Automotiva Ficticia", "compras"),
+    ("Odonto Estetica Ficticia", "compras"),
+])
+def test_regra_pelo_nome(descricao, categoria):
+    [g], _ = _converter(_t("rn", 10, "2026-10-20", "08000000", descricao=descricao), CARTAO)
+    assert g.categoria == categoria
 
 
 def test_data_no_fuso_de_sao_paulo():

@@ -223,7 +223,20 @@ _MARKETPLACE = re.compile(r"mercado\s*livre|mercado\s*\*|mercado\s*pago|pagsegur
 _SEM_HISTORICO = ("compras", CATEGORIA_PADRAO)  # o que a sugestão antiga dava às lojas de "Shopping" genérico
 _SUFIXO_EMPRESA = re.compile(r"\b(ltda|me|eireli|epp|sa)\b")
 _LETRAS_MESMA_LOJA = 8  # o banco corta o nome (22 letras no débito): casa pelo começo, se sobrar o bastante
-CATEGORIAS = tuple(dict.fromkeys(c for _, c in _CATEGORIA_PREFIXO)) + (CATEGORIA_PADRAO,)
+# Regra pelo nome (regra 7): vale antes da tradução do Pluggy. "Salão de festas" e estética de carro ou de dente não são
+# serviço pessoal.
+_CATEGORIA_REGRA_NOME = (
+    ("impostos e taxas", re.compile(r"\biof\b")),
+    ("cuidados pessoais", re.compile(r"barbearia|\bbarbeiro\b|\bbarber(\b|shop)|cabele?ireir|manicure"
+                                     r"|\bsalao\b(?! d[eo]s? (festa|evento|jogos|automove))"
+                                     r"|(?<!odonto )(?<!dental )\bestetica\b(?! (auto|car|veic|dent|odont))")),
+)
+# Descrição que não diz quem recebeu: seria a mesma "loja" para pagamentos sem relação nenhuma.
+_SEM_NOME = re.compile(r"(transferencia( (enviada|recebida))?( (pelo |por |via )?pix)?|pix( enviado)?|ted( enviada)?"
+                       r"|pagamento( de boleto)?( efetuado)?|boleto|debito automatico|compra( no (debito|credito))?"
+                       r"|compra parcelada|sem descricao)")
+CATEGORIAS = (tuple(dict.fromkeys(c for _, c in _CATEGORIA_PREFIXO))
+              + tuple(c for c, _ in _CATEGORIA_REGRA_NOME) + (CATEGORIA_PADRAO,))
 
 
 def _pelo_prefixo(codigo: str, tabela: tuple[tuple[str, str], ...]) -> str | None:
@@ -295,6 +308,21 @@ def mesma_loja(a: str, b: str) -> bool:
     return bool(curto) and (curto == longo or (len(curto) >= _LETRAS_MESMA_LOJA and longo.startswith(curto)))
 
 
+def loja_identificada(descricao: str) -> str | None:
+    """O nome da loja ou do recebedor, ou None quando não dá para saber quem é: marketplace, intermediário, descrição
+    genérica ou retida. Só o que tem nome herda a correção do dono e entra na conferência em lote."""
+    nome = _parte_da_loja(descricao).strip()
+    normal = _normal(nome)
+    if descricao == DESCRICAO_RETIDA or _MARKETPLACE.match(normal) or _SEM_NOME.fullmatch(normal):
+        return None
+    return nome if nome_da_loja(descricao) else None
+
+
+def _pela_regra_do_nome(descricao: str) -> str | None:
+    texto = _normal(_parte_da_loja(descricao))
+    return next((categoria for categoria, padrao in _CATEGORIA_REGRA_NOME if padrao.search(texto)), None)
+
+
 def _pelo_nome_da_loja(descricao: str) -> str | None:
     texto = _normal(_parte_da_loja(descricao))
     return next((categoria for categoria, padrao in _CATEGORIA_NOME_DA_LOJA if padrao.search(texto)), None)
@@ -302,6 +330,8 @@ def _pelo_nome_da_loja(descricao: str) -> str | None:
 
 def categoria_sugerida(t: dict) -> str:
     codigo = str(t.get("categoryId") or "")
+    if regra := _pela_regra_do_nome(t.get("description") or ""):
+        return regra
     if codigo == _SHOPPING_GENERICO:
         return _pelo_nome_da_loja(t.get("description") or "") or "compras"
     if codigo:
@@ -451,6 +481,7 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
         for i in range(0, len(ids), 500):
             existentes |= {g.id_externo: g for g in s.scalars(select(Gasto).where(Gasto.id_externo.in_(ids[i:i + 500])))}
         usados: set[int] = set()
+        correcoes = _correcoes_do_dono(s)
         # Pendentes gravados e ainda não confirmados. Pelo mesmo id, vale também o desfeito (pelo dono: fica desfeito;
         # pelo worker por vencimento: volta). Por loja e forma, só os vivos que o banco não manda mais como pendentes.
         ainda_pendentes = {g.id_externo for g in gastos if g.pendente}
@@ -492,7 +523,8 @@ def gravar(bancos: Bancos, gastos: list[GastoNovo], primeira: bool) -> tuple[int
                                     dados={"motivo": "pendente virou compra parcelada", "id_externo": g.id_externo},
                                     autor=AUTOR))
                     pendentes.remove(cheio)
-            categoria = (g.generica and _categoria_da_loja(lojas, g.descricao)) or g.categoria
+            categoria = (_correcao_da_loja(correcoes, g.descricao)
+                         or (g.generica and _categoria_da_loja(lojas, g.descricao)) or g.categoria)
             conferido = primeira or not g.real
             duplicata = _duplicata(s, g, usados, primeira) if g.real else None
             if duplicata is not None:
@@ -581,6 +613,23 @@ def desfazer_pendentes_vencidos(bancos: Bancos, hoje: date) -> int:
                             dados={"motivo": MOTIVO_PENDENTE_VENCIDO}, autor=AUTOR))
             desfeitos += 1
     return desfeitos
+
+
+def _correcoes_do_dono(s) -> list[tuple[str, str]]:
+    """(loja, categoria) de cada correção feita na conferência, a mais recente antes (regra 7). Não conta a de gasto
+    desfeito nem a que só se espalhou para as parcelas seguintes."""
+    linhas = s.execute(select(Gasto.descricao, Auditoria.dados).join(Gasto, Gasto.id == Auditoria.registro_id).where(
+        Auditoria.tabela == "gastos", Auditoria.ferramenta == "conferir_gastos", Auditoria.acao == "conferir",
+        Gasto.desfeito.is_(False)).order_by(Auditoria.id.desc()))
+    return [(nome_da_loja(descricao), dados["categoria"]) for descricao, dados in linhas
+            if "categoria" in dados and "parcela_de" not in dados and loja_identificada(descricao)]
+
+
+def _correcao_da_loja(correcoes: list[tuple[str, str]], descricao: str) -> str | None:
+    if not loja_identificada(descricao):
+        return None
+    loja = nome_da_loja(descricao)
+    return next((categoria for outra, categoria in correcoes if mesma_loja(loja, outra)), None)
 
 
 def _historico_das_lojas(s, gastos: list[GastoNovo], existentes: dict) -> list[tuple[str, str]]:

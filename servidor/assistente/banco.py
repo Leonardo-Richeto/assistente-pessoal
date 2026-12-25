@@ -27,6 +27,7 @@ from .db import Bancos
 from .fila_mcp import FERRAMENTAS_FILA, conta_da_sessao
 from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
 from .registro import anotar_auditoria, identidade
+from .workers.pluggy import loja_identificada, mesma_loja, nome_da_loja
 
 LEITURA = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 ESCRITA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
@@ -201,6 +202,24 @@ def _gasto(g: Gasto) -> dict:
             "conferido": g.conferido, "previsto": g.previsto}
 
 
+def _por_loja(gastos: list[Gasto]) -> list[dict]:
+    """Grupos para conferir com um só sim: mesma loja e mesma categoria sugerida, os maiores antes. Fica de fora o que
+    não diz quem recebeu e o marketplace (Ficha 10, regra 7)."""
+    grupos: list[tuple[str, str, list[Gasto]]] = []  # (chave da loja, nome mostrado, gastos)
+    for g in gastos:
+        if not (nome := loja_identificada(g.descricao)):
+            continue
+        chave = nome_da_loja(g.descricao)
+        grupo = next((gs for c, _, gs in grupos if gs[0].categoria == g.categoria and mesma_loja(chave, c)), None)
+        if grupo is None:
+            grupos.append((chave, nome, [g]))
+        else:
+            grupo.append(g)
+    grupos.sort(key=lambda grupo: -len(grupo[2]))  # empate: fica a ordem dos gastos (o mais antigo antes)
+    return [{"loja": nome, "quantidade": len(gs), "soma": str(sum((g.valor for g in gs), Decimal("0"))),
+             "categoria": gs[0].categoria, "ids": [g.id for g in gs]} for _, nome, gs in grupos]
+
+
 def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *,
                          fila_titular: str | None = None) -> FastMCP:
     mcp = FastMCP(
@@ -301,7 +320,7 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
 
     @mcp.tool(annotations=LEITURA)
     def gastos_a_conferir() -> dict:
-        """Gastos que vieram do banco e o dono ainda não conferiu, com a categoria sugerida, a mensagem do Pix (na descrição, depois de "·") e o gasto manual que cada um parece repetir. Mostre todos de uma vez."""
+        """Gastos que vieram do banco e o dono ainda não conferiu, com a categoria sugerida, a mensagem do Pix (na descrição, depois de "·") e o gasto manual que cada um parece repetir. Mostre todos de uma vez. `por_loja` junta os da mesma loja e categoria: o dono pode confirmar um grupo com um só sim (chame conferir_gastos com os ids); se algum item do grupo tiver `parece_com`, pergunte antes."""
         with bancos.leitura() as s:
             gastos = s.scalars(select(Gasto).where(Gasto.conferido.is_(False), Gasto.desfeito.is_(False))
                                .order_by(Gasto.data, Gasto.id).limit(MAX_CONFERIR + 1)).all()
@@ -315,7 +334,8 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
             if (m := manuais.get(g.duplicata_de)) is not None:
                 item["parece_com"] = _gasto(m)
             itens.append(item)
-        return {"gastos": itens, "total": len(itens), "mais": len(gastos) > MAX_CONFERIR, "categorias": categorias}
+        return {"gastos": itens, "total": len(itens), "mais": len(gastos) > MAX_CONFERIR, "categorias": categorias,
+                "por_loja": _por_loja(gastos[:MAX_CONFERIR])}
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
     def conferir_gastos(
