@@ -21,6 +21,12 @@ Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é púb
 | F6 | Limpar as sobras | 2026-12-27 | F5 |
 | F7 | Fechar a sprint | 2026-12-27 | todos |
 
+### Conferências automáticas no i7
+O `cron` do i7 roda `/srv/assistente/conferencias/conferir.py` em 2026-12-26 07:25 e 2026-12-27 14:45. Ele só lê e grava um
+JSON por rodada na mesma pasta (`ultimo.json` é o mais novo; `cron.log`, a saída). Cobre o "Pronto" do F0, o F1, os alertas
+do F2 e o F3. Leia os JSON antes de conferir à mão. `FALHOU` e `NÃO LI` pedem investigação; `SEM DADO` em sessões
+quer dizer que nenhuma sessão encerrada chegou ainda. As ações (F2 e F4 a F7) continuam com o Claude, na sessão.
+
 ### F0 · Vault, só pelo conector
 O relatório está no i7, em `/srv/assistente/logs/vault-lint/ultimo.md`. Corrija campo faltando, frontmatter quebrado e tag
 fora do registro (registre a tag, se ela fizer sentido). Para o nome repetido, confira os links antes de renomear.
@@ -63,7 +69,7 @@ Só banco, vault, arquivos e o uso comum. Sem fila, VM, avisos nem controle: o C
 
 ### F6 · Limpeza (aprovada em 2026-12-25)
 - **i7:** `.env.antes-*`, `.env.bak-*`, `fila.env.antes-*` e `compose.fila.yml.antes-*`; imagens `assistente-*:antes-*`, menos
-  `antes-lote4`; `fila-integrador:1`.
+  `antes-lote4`; `fila-integrador:1`; a pasta `/srv/assistente/conferencias` e as linhas dela no `crontab`.
 - **VM:** contêineres parados `tarefa-att-*`. Veja antes o que há dentro. Algo inesperado: pergunte.
 - Não toque em volumes, backups, gravações nem no que não está nesta lista.
 
@@ -82,7 +88,8 @@ Candidatos: P11.3 (projetos do PC do trabalho), arquivar `revisao_fila.py` e `me
 
 ```text
 Feche a sprint do assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md e SPRINT_NOTAS.md e siga o
-"Plano do fechamento", de F1 a F7. Confira também o "Pronto" do F0. Veja a data de hoje e faça todos os passos já liberados por ela. Se faltar
+"Plano do fechamento", de F1 a F7. Confira também o "Pronto" do F0. Comece pelos resultados
+em /srv/assistente/conferencias no i7. Veja a data de hoje e faça todos os passos já liberados por ela. Se faltar
 data para um passo, registre e diga quando voltar.
 Está aprovado: F0 a F6, com deploy no i7, atualização da instância da Nathalia, merge na main e a limpeza listada.
 Acesso ao i7: ssh -i ~/.ssh/i7_claude -o BatchMode=yes leonardo@i7.

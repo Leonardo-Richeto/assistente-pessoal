@@ -102,3 +102,9 @@ Um bloco por passo feito, do mais novo para o mais antigo.
 - **Verificado:** conferência repetida no i7 com 0 erros.
 - **Marcas desatualizadas:** a falha das 03:35 era da versão antiga do script; à mão, a atual rodou sem erro.
 - **HD, parcial:** nenhuma partida das 14:09 às 16:09.
+
+## Conferências automáticas (2026-12-25, 16:50)
+
+- **Feito:** `conferir.py` no i7, só leitura, com duas rodadas no `cron` (2026-12-26 07:25 e 2026-12-27 14:45).
+- **Verificado:** rodada manual às 16:45 no ambiente do `cron`; todas as fontes foram lidas.
+- **Não verificado:** as rodadas agendadas.
