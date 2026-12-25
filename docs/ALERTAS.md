@@ -78,3 +78,28 @@ touch /srv/assistente/resultados/hd-alerta.json
 
 Em `servidor/assistente/alertas.py`: campos aceitos em `CAMPOS`, texto fixo em `TEXTOS`, uma função que devolve a lista
 completa de `Achado` e a chamada em `conferir`. A chave começa pelo nome da origem.
+
+## Resumo da manhã (Ficha 13)
+
+Às 06:30 (America/Sao_Paulo), a caixa de saída (`assistente.notificacoes vigiar`) manda uma mensagem de até 12 linhas,
+montada por regra e sem IA (`servidor/assistente/manha.py`): alertas abertos, trabalhos encerrados desde as 20:00 de
+ontem, decisões esperando, gastos de ontem, gastos a conferir, horas de ontem por projeto e próximas ações. Saúde não
+entra. O texto não é gravado no banco.
+
+- Um por dia. Se o serviço subir depois das 12:00, o do dia não sai.
+- Sem nada em nenhum bloco: "Sem novidade.". Fonte que falhou: "Não consegui ler ...".
+- Mais de 12 linhas: cada bloco mantém ao menos uma, e a sobra dele vira "(e mais N)".
+- Canal fora do ar: 5 tentativas em 2 min, e depois outras a cada 10 min, até as 12:00.
+- Próximas ações: itens da seção "Trabalho em andamento" de `00-inbox/onde-parei.md` que têm "Próximo:" (até 120
+  caracteres, sem segredos).
+
+### Montagem do vault
+
+O serviço de avisos é definido fora deste repositório. Para o resumo ler o vault, acrescente a ele:
+
+- um volume **só leitura** com a pasta da nota, e não com o vault inteiro, porque este serviço fala com a internet:
+  `<pasta do vault no host>/00-inbox:/vault/00-inbox:ro`;
+- a variável `VAULT_PATH=/vault` (o caminho dentro do contêiner).
+
+O usuário do contêiner precisa conseguir ler a pasta. Sem a variável, ou sem a pasta, o resumo sai com "Não consegui
+ler as próximas ações.". Antes de subir o serviço com este código, aplique a migração 0014.
