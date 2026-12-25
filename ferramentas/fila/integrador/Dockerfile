@@ -12,7 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /
 COPY requirements.lock requirements-test.lock /tmp/
 RUN cd /tmp && python -m pip install --no-cache-dir --require-hashes -r requirements-test.lock && rm /tmp/*.lock
 COPY --from=assistente /opt/assistente /opt/assistente
-COPY --chmod=0755 cliente_mac.py unidade.py canal.py integrador.sh aceite-*.sh /app/
-RUN mkdir -p /estado && chown 986:986 /estado && chmod 0700 /estado
+COPY --chmod=0755 cliente_mac.py unidade.py canal.py integrador.sh aceite_fila.py aceite-*.sh /app/
+# 986 = integrador (token e estado); 987 = aceite, que roda o código das entregas.
+RUN mkdir -p /estado /pedidos /respostas && chown 986:986 /estado /pedidos && chown 987:987 /respostas \
+    && chmod 0700 /estado && chmod 0755 /pedidos /respostas
 USER 986:986
 ENTRYPOINT ["/bin/sh", "/app/integrador.sh"]

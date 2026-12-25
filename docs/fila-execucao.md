@@ -205,7 +205,7 @@ services:
 
   # Integrador no i7 (2026-12-20): faz o papel que era do Mac nos trabalhos remotos. Sem rede: só o socket da porta.
   integrador-fila:
-    image: fila-integrador:2
+    image: fila-integrador:3
     pull_policy: never
     restart: unless-stopped
     network_mode: none
@@ -218,11 +218,33 @@ services:
       - /srv/fila/run:/fila/run
       - /srv/assistente/fila-base:/base:ro
       - fila-integrador:/estado
+      - fila-pedidos:/pedidos
+      - fila-respostas:/respostas:ro
     depends_on:
       porta-fila: { condition: service_started }
 
+  # Roda o código das entregas (2026-12-25): sem token, sem estado, sem base e sem o socket da porta. Um pedido por vida.
+  aceite-fila:
+    image: fila-integrador:3
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
+    user: "987:987"
+    entrypoint: ["python3", "-B", "/app/aceite_fila.py", "atender"]
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:exec"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    volumes:
+      - fila-pedidos:/pedidos:ro
+      - fila-respostas:/respostas
+
 volumes:
   fila-integrador: {}
+  fila-pedidos: {}
+  fila-respostas: {}
 ```
 
 ```bash

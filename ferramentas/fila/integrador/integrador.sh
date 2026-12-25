@@ -8,7 +8,8 @@ unset FILA_TOKEN
 python3 - <<PY > /tmp/fila/i7.json
 import json, os
 # Lista fixa: projeto novo entra aqui, com a base em /base/<nome> e o aceite em /app/aceite-<nome>.sh.
-projetos = {n: {"repo": f"/base/{n}", "teste": ["/bin/sh", f"/app/aceite-{n}.sh"]}
+# O teste só pede: quem roda o código da entrega é o contêiner `aceite-fila`, sem token e sem /estado.
+projetos = {n: {"repo": f"/base/{n}", "teste": ["python3", "-B", "/app/aceite_fila.py", "pedir", n]}
             for n in ("agente-whatsapp", "assistente-pessoal") if os.path.isdir(f"/base/{n}")}
 print(json.dumps({"titular": os.environ["FILA_TITULAR"], "projetos": projetos,
   "token": "/tmp/fila/token", "socket": "/fila/run/porta.sock",

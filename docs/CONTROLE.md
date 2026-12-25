@@ -14,6 +14,8 @@ negócio: `docs/regras-de-negocio.md`, Ficha 23.
 - Reiniciar ou desligar o host: um container temporário, privilegiado e com o PID do host, roda
   `nsenter -t 1 ... systemctl reboot|poweroff`. O comando é fixo no código.
 - Quedas de energia: lidas do wtmpdb do host (`/var/lib/wtmpdb/wtmp.db`, o mesmo do `last -x`), montado só leitura.
+- O container não vê o disco do host (desde 2026-12-25): só uma pasta vazia, para medir o espaço, e o wtmpdb. O socket do
+  Docker continua com ele e dá poder de root no i7 a quem tomar o processo; por isso o código só tem ações fixas.
 
 ## Deploy no i7
 
@@ -25,7 +27,7 @@ nano /srv/assistente/.env     # CONTROLE_TOKEN=..., CONTROLE_URL=http://controle
                               # CONTROLE_PROJETO_NATHALIA=<projeto dela> e `controle` no COMPOSE_PROFILES
 cd /srv/assistente/app && git pull && docker compose up -d --build
 docker compose ps controle    # esperado: healthy
-docker compose exec controle sh -c 'command -v nsenter && ls -l /host/var/lib/wtmpdb/wtmp.db'
+docker compose exec controle sh -c 'command -v nsenter && ls -l /wtmp.db'
 ```
 
 - O `up -d --build` recria o servidor e o `tailscale`: o Funnel pode levar até ~20 min para voltar.
