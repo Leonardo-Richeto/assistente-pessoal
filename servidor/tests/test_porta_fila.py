@@ -216,6 +216,16 @@ def test_auditoria_de_sucesso_e_recusa_sem_conteudo(porta, amb):
     assert TOKEN_MAC not in texto and base64.b64encode(bruto).decode()[:40] not in texto
 
 
+def test_consulta_e_reserva_vazia_nao_enchem_a_auditoria(porta, amb):
+    assert chamar(porta, TOKEN_MAC, "minhas_reservas") == []
+    assert chamar(porta, TOKEN_MAC, "reservar") is None
+    assert not amb.linhas(select(Auditoria).where(Auditoria.id > amb.base_auditoria, Auditoria.ferramenta == P.FERRAMENTA))
+    with pytest.raises(ErroCanal):  # recusa continua auditada
+        chamar(porta, TOKEN_MAC, "estado", trabalho_id=999999)
+    assert len(amb.linhas(select(Auditoria).where(Auditoria.id > amb.base_auditoria,
+                                                  Auditoria.ferramenta == P.FERRAMENTA))) == 1
+
+
 # ---------------------------------------------------------------- socket Unix real
 
 
