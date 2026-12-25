@@ -90,7 +90,7 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 | C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Feito e Verificado no i7 |
 | C7 | Entrada do iPhone | — | — | — | Adiado |
 | C8 | Resumo da manhã no Telegram | VM, lote 3 | Sonnet, médio | A4, C1, C3, C6 | Na fila |
-| C9 | Metas e revisão da semana (0014) | VM, lote 4 | Opus, médio | A4, C6, C8 | Pendente |
+| C9 | Metas e revisão da semana (0015) | VM, lote 4 | Opus, médio | A4, C6, C8 | Pendente |
 
 ## Fase A: risco do disco (não roda na VM)
 
@@ -301,7 +301,7 @@ funções puras separadas da consulta.
   assunto e o trecho depois de "Próximo:", até 120 caracteres, passado por `segredos.tirar_segredos`.
 - Bloco que falha: "não consegui ler <bloco>". Sem novidade: uma linha.
 
-**C9 (Ficha 25, metas).** Migração 0014, revisão anterior 0013.
+**C9 (Ficha 25, metas).** Migração 0015, revisão anterior 0014 (a 0014 é do C8).
 - Tabela `metas`: `tipo` (`horas_projeto`, `treinos_semana`, `sono_medio`), `projeto` (só no primeiro), `alvo` (numérico, opcional),
   `criado_em`, `desfeito`. Mudar o alvo cria linha nova e desfaz a anterior. Até 3 em vigor, uma por tipo.
 - Ferramentas `definir_meta` (escrita, `desfazer_registro` cobre o tipo `meta`) e `consultar_metas` (leitura: feito, alvo, mediana
