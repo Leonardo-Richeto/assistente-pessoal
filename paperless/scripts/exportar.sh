@@ -29,6 +29,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 descobrir_home
+# Só o backup diário conta: pacote avulso ou de migração não registra resultado.
+[ "$RETENCAO" -eq 0 ] || iniciar_resultado paperless "${DESTINO:-$(valor_env BACKUP_DESTINO)}"
 conferir_env
 DESTINATARIO="$(valor_env AGE_DESTINATARIO)"
 case "$DESTINATARIO" in
@@ -50,6 +52,7 @@ limpar() {
   dc exec -T webserver rm -rf "/usr/src/paperless/export/$SUB" >/dev/null 2>&1
   rm -rf "$TMP"
   rm -f "${PARCIAL:-}"
+  registrar_resultado "$codigo"
   exit "$codigo"
 }
 trap limpar EXIT
@@ -112,6 +115,7 @@ log "cifrando para $DESTINO/$NOME"
 tar -C "$TMP" -cf - . | cifrar "$DESTINATARIO" >"$PARCIAL" || falha "tar ou age falhou."
 [ -s "$PARCIAL" ] || falha "o pacote saiu vazio."
 mv "$PARCIAL" "$DESTINO/$NOME" || falha "não consegui renomear o pacote."
+RESULTADO_BYTES="$(wc -c <"$DESTINO/$NOME" | tr -d ' ')"
 PARCIAL=""
 printf '%s  %s\n' "$(sha256_de "$DESTINO/$NOME")" "$NOME" >"$DESTINO/$NOME.sha256"
 log "feito: $DESTINO/$NOME ($(wc -c <"$DESTINO/$NOME" | tr -d ' ') bytes; $(awk -F'\t' '$1=="documentos"{print $2}' "$TMP/contagens.tsv") documentos; Paperless ${VERSAO:-?})"

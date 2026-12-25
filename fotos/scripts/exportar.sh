@@ -42,6 +42,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 descobrir_home
+# Só o backup diário conta: pacote avulso não registra resultado.
+[ "$RETENCAO" -eq 0 ] || iniciar_resultado fotos "${DESTINO:-$(valor_env BACKUP_DESTINO)}"
 conferir_env
 command -v age >/dev/null 2>&1 || falha "sem o age no host (sudo apt install age)."
 DESTINATARIO="$(valor_env AGE_DESTINATARIO)"
@@ -67,6 +69,7 @@ rm -rf "$DESTINO"/.tmp-exportar-* 2>/dev/null || true
 limpar() {
   local codigo=$?
   rm -rf "$TMP"
+  registrar_resultado "$codigo"
   exit "$codigo"
 }
 trap limpar EXIT
@@ -191,6 +194,7 @@ PARCIAL="$DESTINO/$NOME.parcial"
 tar -C "$TMP" -cf - . | age -r "$DESTINATARIO" >"$PARCIAL" || { rm -f "$PARCIAL"; falha "tar ou age falhou."; }
 [ -s "$PARCIAL" ] || { rm -f "$PARCIAL"; falha "o pacote saiu vazio."; }
 mv "$PARCIAL" "$DESTINO/$NOME" || falha "não consegui renomear o pacote."
+RESULTADO_BYTES="$(wc -c <"$DESTINO/$NOME" | tr -d ' ')"
 printf '%s  %s\n' "$(sha256_de "$DESTINO/$NOME")" "$NOME" >"$DESTINO/$NOME.sha256"
 log "feito: $DESTINO/$NOME (dump $(basename "$DUMP"), $total originais)"
 

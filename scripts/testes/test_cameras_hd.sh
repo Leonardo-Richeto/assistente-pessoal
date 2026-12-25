@@ -36,9 +36,31 @@ echo "mudou" > "$REC/2026-12-21/10/frente/00.10.mp4"
 rodar >/dev/null 2>&1
 confere "rodar de novo copia o trecho novo" "mudou" "$(cat "$HD/recordings/2026-12-21/10/frente/00.10.mp4")"
 
+# Dia encerrado e copiado não é relido; hoje e ontem são. Um dia perdido no HD volta.
+campo() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$H/resultados/cameras.json" "$1"; }
+confere "só o dia encerrado é marcado" "2026-12-19" "$(cat "$H/copia-hd-fechados")"
+confere "resultado bom no SSD" "True cameras" "$(campo ok) $(campo nome)"
+bom="$(campo ultimo_ok)"
+echo "tarde" > "$REC/2026-12-20/10/frente/59.59.mp4"
+saida="$(rodar 2>&1)"
+confere "ontem ainda é copiado" "tarde" "$(cat "$HD/recordings/2026-12-20/10/frente/59.59.mp4")"
+confere "dia fechado é pulado" "1" "$(printf '%s\n' "$saida" | grep -c 'copiados 2 dias.* 1 já fechados')"
+confere "bytes novos no resultado" "6" "$(campo bytes)"
+rm -rf "$HD/recordings/2026-12-19"
+rodar >/dev/null 2>&1
+confere "dia fechado que sumiu do HD volta" "2026-12-19" "$(cat "$HD/recordings/2026-12-19/10/frente/00.00.mp4")"
+# HD fora por dias: os dias ainda não marcados entram todos na volta.
+rm -f "$H/copia-hd-fechados"; rm -rf "$HD/recordings/2026-12-19/10"
+rodar >/dev/null 2>&1
+confere "sem a marca, copia o que falta" "2026-12-19" "$(cat "$HD/recordings/2026-12-19/10/frente/00.00.mp4")"
+confere "SSD e HD iguais no prazo" "" "$(for d in 2026-12-19 2026-12-20 2026-12-21; do diff -r "$REC/$d" "$HD/recordings/$d"; done)"
+
 sed -i.bak "s|^PASTA_HD=.*|PASTA_HD=$PASTA/sem-disco/cameras|" "$H/.env"
 rodar >/dev/null 2>&1; codigo=$?
 confere "HD desmontado (pasta-mãe ausente): recusa" "1" "$codigo"
+confere "HD desmontado: falha gravada no SSD" "False" "$(campo ok)"
+confere "HD desmontado: diz o motivo" "1" "$(campo motivo | grep -c 'não existe')"
+confere "HD desmontado: guarda o último bom" "sim" "$([ "$(campo ultimo_ok)" \> "$bom" ] || [ "$(campo ultimo_ok)" = "$bom" ] && echo sim)"
 confere "HD desmontado: nada criado" "1" "$([ -e "$PASTA/sem-disco" ] && echo 0 || echo 1)"
 
 sed -i.bak "s|^PASTA_HD=.*|PASTA_HD=$HD|" "$H/.env"

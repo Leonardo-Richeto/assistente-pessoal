@@ -25,7 +25,8 @@ UID_SERVIDOR=1000
 
 log() { echo "$NOME_SCRIPT: $*"; }
 aviso() { echo "$NOME_SCRIPT: AVISO: $*" >&2; }
-falha() { echo "$NOME_SCRIPT: ERRO: $*" >&2; exit 1; }
+ULTIMA_FALHA=""
+falha() { ULTIMA_FALHA="$*"; echo "$NOME_SCRIPT: ERRO: $*" >&2; exit 1; }
 
 no_windows() { [ -n "${MSYSTEM:-}" ] || [ "${OSTYPE:-}" = "msys" ] || [ "${OSTYPE:-}" = "cygwin" ]; }
 
@@ -197,6 +198,59 @@ decifrar() {  # <arquivo de identidade>  < entrada > saída
     docker run --rm -i "${usuario[@]}" -v "$(caminho_docker "$(dirname "$chave")"):/chave:ro" \
       "$IMAGEM_FERRAMENTAS" age -d -i "/chave/$(basename "$chave")"
   fi
+}
+
+# --- Resultado das cópias, no SSD -------------------------------------------------------------------
+# Quem grava no HD de backup deixa aqui <nome>.json com o resultado, bom ou ruim. Os avisos leem este arquivo e nunca
+# acordam o HD. Pasta: RESULTADOS_DIR do .env (opcional); vazia ou ausente = <home>/resultados.
+RESULTADO_NOME=""
+RESULTADO_DISCO=""
+RESULTADO_BYTES=""
+
+# Liga o registro. Quem já tem um trap de saída próprio chama registrar_resultado nele.
+iniciar_resultado() {  # <nome> <pasta de destino>
+  RESULTADO_NOME="$1"; RESULTADO_DISCO="${2:-$HOME_DIR}"
+  trap 'registrar_resultado $?' EXIT
+}
+
+# Uma falha aqui só avisa: nunca muda o resultado da cópia.
+registrar_resultado() {  # <código de saída>
+  [ -n "$RESULTADO_NOME" ] || return 0
+  local pasta
+  pasta="$(valor_env RESULTADOS_DIR)"
+  [ -n "$pasta" ] || pasta="$HOME_DIR/resultados"
+  mkdir -p "$pasta" 2>/dev/null || { aviso "não consegui criar $pasta."; return 0; }
+  python3 -I - "$pasta" "$RESULTADO_NOME" "$1" "$RESULTADO_DISCO" "$HOME_DIR" "${RESULTADO_BYTES:-}" "$ULTIMA_FALHA" <<'PY' \
+    || aviso "não consegui gravar o resultado em $pasta."
+import datetime, json, os, shutil, sys, tempfile
+pasta, nome, codigo, destino, home, tamanho, motivo = sys.argv[1:]
+arquivo = os.path.join(pasta, nome + ".json")
+agora = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+ok = codigo == "0"
+try:
+    with open(arquivo, encoding="utf-8") as f:
+        anterior = json.load(f).get("ultimo_ok")
+except (OSError, ValueError, AttributeError):
+    anterior = None
+disco = None
+try:
+    uso = shutil.disk_usage(destino)
+    disco = {"separado": os.stat(destino).st_dev != os.stat(home).st_dev,
+             "uso_pct": round(100 * uso.used / (uso.used + uso.free), 1),
+             "livre_gb": round(uso.free / 1024 ** 3, 1), "total_gb": round(uso.total / 1024 ** 3, 1)}
+except OSError:
+    pass
+dados = {"formato": 1, "nome": nome, "fim": agora, "ok": ok, "ultimo_ok": agora if ok else anterior,
+         "bytes": int(tamanho) if tamanho.isdigit() else None,
+         "motivo": None if ok else (motivo or f"terminou com código {codigo}")[:300], "disco": disco}
+fd, temporario = tempfile.mkstemp(dir=pasta, prefix=".resultado-")
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    json.dump(dados, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+os.chmod(temporario, 0o644)
+os.replace(temporario, arquivo)
+PY
+  return 0
 }
 
 # --- Funnel pela internet ---------------------------------------------------------------------
