@@ -73,11 +73,27 @@ def _valor_estavel(itens: list[Gasto]) -> bool:
     return all(abs(g.valor - meio) <= meio * VARIACAO_MAXIMA for g in itens)
 
 
+def _preco_reconhecivel(itens: list[Gasto]) -> bool:
+    """Assinatura muda de preço: bastam as 3 últimas parecidas, as 2 últimas iguais ou só a última fora do padrão."""
+    return (_valor_estavel(itens[-3:]) or itens[-1].valor == itens[-2].valor
+            or (len(itens) >= 4 and _valor_estavel(itens[-4:-1])))
+
+
+def _media_com_teto(valores: Iterable[Decimal]) -> Decimal:
+    """Média por dia em que os 5% de dias mais caros contam pelo teto. A mediana deixava a previsão 30% abaixo do real,
+    e a média simples, 10% acima (medido em 2026-12-25 com 9 meses de gastos)."""
+    ordem = sorted(valores)
+    if not ordem:
+        return Decimal("0.00")
+    teto = ordem[int(len(ordem) * 0.95)]
+    return (_soma(min(v, teto) for v in ordem) / len(ordem)).quantize(Decimal("0.01"))
+
+
 def _periodicidade(itens: list[Gasto], inicio: date) -> tuple[str, list[Gasto]] | None:
     """("mensal" ou "anual", ocorrências usadas), ou None se a loja não se repete."""
     janela = [g for g in itens if g.data >= inicio]
     if (len({(g.data.year, g.data.month) for g in janela}) >= 3
-            and INTERVALO_MENSAL[0] <= _intervalo_mediano(janela) <= INTERVALO_MENSAL[1] and _valor_estavel(janela)):
+            and INTERVALO_MENSAL[0] <= _intervalo_mediano(janela) <= INTERVALO_MENSAL[1] and _preco_reconhecivel(janela)):
         return "mensal", janela
     if (len(itens) >= 2 and INTERVALO_ANUAL[0] <= _intervalo_mediano(itens) <= INTERVALO_ANUAL[1]
             and _valor_estavel(itens)):
@@ -121,7 +137,8 @@ def base_dos_recorrentes(hoje: date, meses: int) -> dict:
         "anual_desde": _mais_meses(hoje, -max(meses, MESES_ANUAL)).isoformat(),
         "ate": hoje.isoformat(),
         "criterio": ("Mesma loja. Mensal: 3 meses diferentes ou mais e intervalo mediano de 25 a 35 dias. Anual: 2 "
-                     "ocorrências ou mais e intervalo mediano de 350 a 380 dias. Valores até 20% da mediana."),
+                     "ocorrências ou mais e intervalo mediano de 350 a 380 dias. Valores até 20% da mediana; na mensal, "
+                     "mudança de preço é aceita."),
         "fora": ("Parcela, gasto desfeito ou previsto, marketplace, e Pix ou transferência sem marca de empresa no "
                  "nome (LTDA, EIRELI, EPP, S.A.)."),
     }
@@ -174,7 +191,7 @@ def previsao(gastos: list[Gasto], hoje: date, mes: date) -> dict:
     for g in historico:
         if g.data in por_dia and not _parcela(g) and g.id not in de_recorrente:
             por_dia[g.data] += g.valor
-    diaria = Decimal(median(por_dia.values()) if por_dia else 0).quantize(Decimal("0.01"))
+    diaria = _media_com_teto(por_dia.values())
     restantes = max(0, (fim - max(hoje, mes - timedelta(days=1))).days)
     ritmo = diaria * restantes
 
@@ -185,9 +202,10 @@ def previsao(gastos: list[Gasto], hoje: date, mes: date) -> dict:
         **resposta,
         "recorrentes_que_faltam": {"total": str(total_faltam), "itens": faltam},
         "parcelas_previstas": {"total": str(total_parcelas), "ids": [g.id for g in parcelas]},
-        "ritmo_do_resto": {"total": str(ritmo), "mediana_diaria": str(diaria), "dias_que_faltam": restantes,
+        "ritmo_do_resto": {"total": str(ritmo), "media_diaria": str(diaria), "dias_que_faltam": restantes,
                            "dias_na_base": len(dias), "base_desde": desde.isoformat()},
         "previsao": str(total),
         "base": ("previsao = gasto_ate_hoje + recorrentes_que_faltam + parcelas_previstas + ritmo_do_resto. O ritmo "
-                 "é a mediana do gasto por dia, sem recorrentes nem parcelas, vezes os dias depois de hoje no mês."),
+                 "é a média do gasto por dia (os 5% de dias mais caros contam pelo teto), sem recorrentes nem parcelas, "
+                 "vezes os dias depois de hoje no mês."),
     }

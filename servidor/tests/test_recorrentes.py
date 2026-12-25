@@ -42,6 +42,32 @@ def test_assinatura_mensal_com_aumento():
     assert r["ids"] == [g.id for g in itens] and r["ocorrencias"] == 4
 
 
+@pytest.mark.parametrize("valores", [
+    ("16.75", "31.80", "31.80"),  # plano trocado: as 2 últimas iguais
+    ("54.50", "130.00", "132.87", "130.00"),  # as 3 últimas parecidas
+    ("39.90", "39.90", "39.90", "59.90"),  # reajuste de 50% na última
+])
+def test_assinatura_que_mudou_de_preco_continua_na_lista(valores):
+    datas = ("2026-03-10", "2026-04-10", "2026-05-10", "2026-06-10")[-len(valores):]
+    [r] = recorrentes([gasto(d, v) for d, v in zip(datas, valores)], HOJE)
+    assert r["valor_atual"] == valores[-1]
+
+
+def test_loja_com_valor_solto_nao_vira_assinatura():
+    valores = ("20.00", "85.00", "41.00", "150.00")
+    assert recorrentes([gasto(d, v) for d, v in zip(("2026-03-10", "2026-04-10", "2026-05-10", "2026-06-10"), valores)],
+                       HOJE) == []
+
+
+def test_ritmo_conta_dia_vazio_e_limita_o_dia_caro():
+    # 74 dias: 37 com gasto de 20 e 37 vazios; um deles teve também uma compra de 5.000.
+    itens = [gasto(str(date(2026, 4, 2) + timedelta(days=i)), "20.00", f"Avulso {i}", "outros", "débito Banco")
+             for i in range(0, 74, 2)]
+    itens.append(gasto("2026-05-02", "5000.00", "Compra grande", "outros", "débito Banco"))
+    ritmo = previsao(itens, HOJE, date(2026, 6, 1))["ritmo_do_resto"]
+    assert ritmo["media_diaria"] == "10.00" and ritmo["dias_na_base"] == 74
+
+
 def test_nova_e_parou():
     nova = [gasto(d) for d in ("2026-04-20", "2026-05-18", "2026-06-14")]
     assert recorrentes(nova, HOJE)[0]["nova"]
@@ -89,7 +115,7 @@ def test_valor_instavel_ou_intervalo_curto_nao_repete():
 
 def test_previsao_soma_as_partes():
     itens = [gasto(d, "50.00") for d in ("2026-03-20", "2026-04-20", "2026-05-20")]  # falta a de junho
-    # Gasto avulso em todos os dias de 01/04 a 14/06: mediana de 10 por dia.
+    # Gasto avulso em todos os dias de 01/04 a 14/06: 750 em 87 dias (20/03 a 14/06), 8,62 por dia.
     itens += [gasto(str(date(2026, 4, 1) + timedelta(days=i)), "10.00", f"Avulso {i}", "outros", "débito Banco")
               for i in range(75)]
     itens += [gasto("2026-06-25", "100.00", "Loja (02/03)", previsto=True, id_externo="pluggy-parcela:x:02"),
@@ -102,8 +128,8 @@ def test_previsao_soma_as_partes():
     assert p["recorrentes_que_faltam"]["itens"][0]["data_esperada"] == "2026-06-20"
     assert p["parcelas_previstas"]["total"] == "100.00"
     r = p["ritmo_do_resto"]
-    assert (r["mediana_diaria"], r["dias_que_faltam"], r["total"]) == ("10.00", 15, "150.00")
-    assert p["previsao"] == "440.00" and p["meses_de_dado"] == 4 and p["base"]
+    assert (r["media_diaria"], r["dias_que_faltam"], r["total"]) == ("8.62", 15, "129.30")
+    assert p["previsao"] == "419.30" and p["meses_de_dado"] == 4 and p["base"]
 
     julho = previsao(itens, HOJE, date(2026, 7, 1))
     assert julho["gasto_ate_hoje"] == "0.00" and julho["ritmo_do_resto"]["dias_que_faltam"] == 31

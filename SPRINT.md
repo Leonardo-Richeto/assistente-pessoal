@@ -75,19 +75,19 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 
 | ID | Passo | Onde | Modelo e effort | Depende de | Estado |
 |---|---|---|---|---|---|
-| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo no i7 | Pendente: causa achada, espera o sudo do dono |
+| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo no i7 | Feito em 2026-12-25 13:42; medir em 2026-12-27 |
 | A2 | Menos uso do HD: cópia da câmera e resultado no SSD | Mac + i7 | Opus, médio | — | Feito e Verificado no i7 (cópia da câmera); backups na madrugada de 2026-12-26 |
-| A3 | Ensaio de restauração | Mac | Sonnet, médio | chave do age com o dono | Pendente |
+| A3 | Ensaio de restauração | Mac | Sonnet, médio | chave do age com o dono | Verificado |
 | A4 | Atualizar `PLANO.md` e fichas | Mac | Sonnet, médio | — | Feito |
 | B1 | Fila com perfil por projeto (P11.2) | Mac | Opus, alto | — | Verificado |
 | B2 | Suíte com Postgres na VM | Mac | Opus, médio | — | Verificado |
 | B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Verificado |
-| C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Na fila |
-| C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Na fila |
-| C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Na fila |
-| C4 | Saúde do armazenamento | VM, lote 2 | Opus, médio | C1 | Pendente |
-| C5 | Câmera: proteger o HD e avisar falha | VM, lote 2 | Sonnet, médio | C1 | Pendente |
-| C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Pendente |
+| C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Feito e Verificado no i7 |
+| C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Feito e Verificado no i7 |
+| C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Feito e Verificado no i7 |
+| C4 | Saúde do armazenamento | VM, lote 2 | Opus, médio | C1 | Na fila |
+| C5 | Câmera: proteger o HD e avisar falha | VM, lote 2 | Sonnet, médio | C1 | Na fila |
+| C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Na fila |
 | C7 | Entrada do iPhone | — | — | — | Adiado |
 | C8 | Resumo da manhã no Telegram | VM, lote 3 | Sonnet, médio | A4, C1, C3, C6 | Pendente |
 | C9 | Metas e revisão da semana (0014) | VM, lote 4 | Opus, médio | A4, C6, C8 | Pendente |
@@ -258,7 +258,7 @@ funções puras separadas da consulta.
   menos de 60 dias) e `parou` (atrasada mais de 10 dias).
 - Fora: parcela (`pluggy-parcela:`), Pix e transferência para pessoa, gasto desfeito, `previsto` e marketplace.
 - `previsao_do_mes(mes: opcional)`: gasto até hoje, recorrentes que ainda faltam, parcelas `previsto` do mês e ritmo do
-  resto (mediana diária dos últimos 3 meses sem recorrentes nem parcelas, vezes os dias que faltam). A resposta traz cada
+  resto (média diária dos últimos 3 meses, com teto no percentil 95, sem recorrentes nem parcelas, vezes os dias que faltam). A resposta traz cada
   parte, a base do cálculo e quantos meses de dado existem. Menos de 2 meses: diz que não dá para prever.
 - Sem aviso de vencimento. As duas ferramentas entram no servidor do banco.
 

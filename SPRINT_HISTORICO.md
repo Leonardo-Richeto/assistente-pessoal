@@ -46,3 +46,16 @@ Um bloco por passo feito, do mais novo para o mais antigo.
   `spindown_time = 120` entrou no `/etc/hdparm.conf`, muito antes da cópia da câmera.
 - **Leitura:** relação forte no tempo, não provada. A prova é desligar a parada automática e medir 48 h.
 - **Pendente:** precisa do sudo do dono.
+
+## A1, A3 e lote 1 (2026-12-25, tarde)
+
+- **A1:** o dono pôs `spindown_time = 0` às 13:42 (cópia em `/etc/hdparm.conf.antes-a1`); o HD respondeu `standby 0 (off)`.
+  Medir em 2026-12-27 pelo atributo 4 do CSV do `smartd` (32079 em 2026-12-25 04:10).
+- **A3:** ensaio do pacote de 2026-12-25 03:19 no Mac: 27 tabelas com as linhas iguais, vault com git íntegro, 25 s.
+- **C1, C2 e C3:** trabalhos 12, 13 e 14 da fila, revisados e juntados. Deploy às 13:50 com a migração 0012;
+  `verificar.sh` tudo ok. Backup antes: 13:49.
+- **C1:** `ALERTAS_BACKUPS=cameras` hoje. `assistente`, `paperless` e `fotos` entram em 2026-12-26, quando o backup da
+  madrugada gravar o resultado de cada um (pacote avulso não grava).
+- **C3, corrigido depois de medir com dado real:** a mediana diária deixava a previsão 30% abaixo do real; a média com teto
+  no percentil 95 ficou com viés de 0,7% e erro médio de 17%. Assinatura que mudou de preço mais de 20% sumia da lista.
+- **Voltar:** imagens `assistente-*:antes-lote1`, `.env.antes-lote1`. A 0012 só acrescenta.
