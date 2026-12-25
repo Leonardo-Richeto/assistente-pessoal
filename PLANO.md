@@ -180,14 +180,16 @@ agentes e multiusuário; relações tipadas; consulta por data (o git já respon
 - [ ] 5b.4 (Ideia, Leonardo, 2026-10-31) Diário de treino: check diário do treino gastando poucos tokens. Caminho a decidir na ficha (ex.: marcação curta no chat, ou Atalho do iOS no endpoint da 5b.2, sem passar pelo modelo). O treino do Apple Watch vem da 5b.1; por isso treino e estudo ainda não entram como atividade
 - Fora: app pago de exportação (premissa de não pagar nada além do Pro). Dado de saúde nunca vai para o vault nem para o GitHub.
 
-## Fase 6 — WhatsApp (número dedicado)
+## Fase 6 — WhatsApp (número dedicado) — arquivada em 2026-12-25 (Leonardo)
+O Telegram cobre os avisos sem número dedicado nem risco de banimento. Os itens abaixo ficam como histórico.
 - [ ] ⚑ 6.1 Desenho do gateway: WAHA + fila + Claude Code headless (`claude -p` / Agent SDK) conectado a ESTE mesmo MCP; sessão por assunto; Jev escolhendo modelo
 - [ ] 6.2 WAHA no compose, pareado com o número dedicado; allowlist só do número do Leonardo
 - [ ] 6.3 Gateway: recebe mensagem → roda agente → responde; áudio via transcrição
 - [ ] 6.4 Avisos por evento: workers publicam alertas que o gateway envia no WhatsApp
 - [ ] 6.5 Receber arquivos pelo WhatsApp e mandar para o Paperless
 
-## Fase 6b — Fábrica de ferramentas (ideia aprovada para planejar, Leonardo, 2026-10-17)
+## Fase 6b — Fábrica de ferramentas — arquivada em 2026-12-25 (Leonardo)
+A fila com a VM já é o construtor: `enfileirar_plano` e a revisão bastam. O texto abaixo fica como histórico.
 Quando o Leonardo pede algo e falta ferramenta, o Claude pede a ferramenta; um agente no i7 a constrói e o
 Leonardo aprova antes de subir. **Nunca sobe sem o sim do Leonardo:** o servidor lê dado de fora (notas,
 documentos), e criar e publicar código sozinho viraria execução arbitrária por injeção de prompt. Mantém as
@@ -232,7 +234,7 @@ Só faz sentido com o servidor ligado 24 h na rede de casa; no MacBook não roda
 (AdGuard, WireGuard) ganha um agente pequeno com **ações fixas**, por API interna com token próprio; o
 servidor MCP chama só essas ações. Escrita com confirmação, auditoria e desfazer. Pedido que nenhuma ação cobre vai
 para a Fase 6b (fábrica de ferramentas).
-- [ ] ⚑ 7b.1 Saúde do armazenamento: script no host (fora do container, porque `smartctl` precisa do disco) roda `smartctl -j` e `df` a cada hora e grava num diretório que um worker importa; tabela de leituras + ferramenta `consultar_saude_armazenamento` (SMART, uso do disco, tamanho do Postgres, idade do último backup); alerta quando setor realocado/pendente sobe, desgaste do SSD passa do limite ou o disco passa de 85%
+- [ ] ⚑ 7b.1 (2026-12-25: em andamento, passo C4 da sprint; lê o histórico do `smartd` e os resultados das cópias no SSD) Saúde do armazenamento: script no host (fora do container, porque `smartctl` precisa do disco) roda `smartctl -j` e `df` a cada hora e grava num diretório que um worker importa; tabela de leituras + ferramenta `consultar_saude_armazenamento` (SMART, uso do disco, tamanho do Postgres, idade do último backup); alerta quando setor realocado/pendente sobe, desgaste do SSD passa do limite ou o disco passa de 85%
 - [ ] ⚑ 7b.2 (2026-12-03: Ficha 19; `rede/` com o AdGuard, `configurar.py`, `dns-casa.py` e as ferramentas `consultar_rede`, `consultar_dns`, `bloquear_dominio`, `liberar_dominio` e `desfazer_regra_dns` prontos, ainda sem subir no i7; roteiro em `docs/IMPLANTACAO.md` "Rede (7b.2)"; o IPv6 do roteador da Vivo fura o bloqueio) Rede: DNS local (AdGuard Home, grátis) em container no i7 (1c.2), com o roteador apontando para ele; worker importa consultas por aparelho e consumo; ferramentas `consultar_rede` e `bloquear_dominio` (escrita, com confirmação). Cobre o "bloqueio de distrações" da nota `infraestrutura-de-casa` do vault
 - [ ] 7b.4 WireGuard: `estado_wireguard` (leitura: peers, último handshake, bytes por peer) por um agente no host
   do WireGuard; ligar ou desligar peer (`alternar_peer_wireguard`, escrita com confirmação) fica para depois
@@ -243,7 +245,7 @@ para a Fase 6b (fábrica de ferramentas).
 
 ## Fase 8 — Canais próprios
 - [ ] 8.1 Celular Android barato dedicado, com chip próprio, ligado no carregador e no Wi-Fi de casa (número só do agente)
-- [ ] ⚑ 8.2 API própria de WhatsApp, parecida com o WAHA, usando o repositório "reverse engineering anything" (REA) do GitHub como base para a engenharia reversa, rodando em casa; substitui o WAHA da fase 6
+- [ ] ⚑ 8.2 (arquivada em 2026-12-25, Leonardo, com a Fase 6) API própria de WhatsApp, parecida com o WAHA, usando o repositório "reverse engineering anything" (REA) do GitHub como base para a engenharia reversa, rodando em casa; substitui o WAHA da fase 6
 - [ ] 8.3 Envio e recebimento de áudio (TTS local, ex.: Piper; transcrição), imagens e arquivos
 - [ ] 8.4 Canal Telegram (bot oficial, allowlist do Leonardo). Plano de 2026-12-03, sem ficha ainda (o Leonardo
   pediu para esperar): **channels** do Claude Code (prévia de pesquisa; plugin `telegram@claude-plugins-official`,
@@ -268,10 +270,10 @@ para a Fase 6b (fábrica de ferramentas).
 Um direcionador que cobra o Leonardo para ficar na linha, como um treinador. Fica para o fim porque depende de
 canais e dados que ainda não existem: 5.2 (`resumo_periodo`), Fase 5b (saúde e treino), Fase 6 (WhatsApp e avisos
 da 6.4), fonte de investimentos (ainda sem item) e mais de um meio de enviar a mensagem. Rascunho: Ficha 13.
-- [ ] 9.1 (era 5.1) Resumo da manhã todo dia às 06:30: agenda do dia, gastos de ontem e pendências (Ficha 13, rascunho)
-- [ ] 9.2 (era 5.3) Cobranças: hábito parado há tempo demais (treino, estudo, iFood demais, sem investir) vira uma
+- [ ] 9.1 (era 5.1) Resumo da manhã todo dia às 06:30, por regra no i7 e pelo Telegram, com valores (Ficha 13, mudança de 2026-12-25; passo C8 da sprint)
+- [ ] 9.2 (2026-12-25: vira metas e revisão da semana, Ficha 25; passo C9 da sprint) (era 5.3) Cobranças: hábito parado há tempo demais (treino, estudo, iFood demais, sem investir) vira uma
   linha que cobra. Fonte no banco e limite por hábito; ficha própria antes (Ficha 13 § Depois)
-- [ ] 9.3 Meios de envio: WhatsApp (6.4) e outros; escolher por mensagem. Ficha antes
+- [ ] 9.3 (2026-12-25: o meio é o Telegram; WhatsApp arquivado) Meios de envio: WhatsApp (6.4) e outros; escolher por mensagem. Ficha antes
 
 ## Fase 10 — Fotos e vídeos (Immich) (Leonardo, 2026-11-22)
 Sair do Google Fotos (~12 GB) e liberar o iPhone, com as repetidas achadas. Regras: Ficha 17 (aprovada em 2026-11-22). Projeto
@@ -305,11 +307,11 @@ Docker Compose próprio em `cameras/`, gravações em `/srv/cameras` no SSD.
   conferência diária às 07:15. Medir a RAM e a CPU (2026-11-22: no ar no i7, C0–C4 ok; GPU integrada decodificando
   (vaapi) e detectando (OpenVINO GPU); Frigate com ~1 GB de RAM e ~53% de um núcleo, antes 91% com o detector na CPU;
   o movimento pesa ~28%. Mudança na tela do Frigate se perde no preparar.sh: o repositório é a fonte)
-- [ ] 11.3 Depois de 7 dias: medir a densidade real (GB por dia) e rever os prazos da Ficha 18
+- [x] 11.3 (2026-12-22: prazos revistos com a densidade real; virou a 11.6) Depois de 7 dias: medir a densidade real (GB por dia) e rever os prazos da Ficha 18
 - [ ] 11.4 (adiada, Leonardo, 2026-11-22: fora de casa usa o app Mibo; entra na ideia do acesso externo único) Painel pelo Tailscale (nó próprio com Serve, como o cofre; sem Funnel)
 - [x] 11.6 (Leonardo, 2026-12-22) 2 dias de contínuo no SSD e 15 dias no HD de 500 GB: `copiar-hd.sh` de hora em hora,
   `juntar.sh` para ver os dias do HD, conferência com o HD (Ficha 18, regras 3, 6 e 7). Roteiro: IMPLANTACAO C5
-- [ ] 11.5 Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
+- [ ] 11.5 (Ficha 25; passo C5 da sprint) Aviso ativo quando a conferência falhar (hoje só fica no journal, como nas fotos); junto com os avisos da 6.4
 
 ## Fase 12 — Alexa (Leonardo, 2026-12-04)
 Echo Dot 4ª geração (B7W64E). Saída (falar, tocar música) pelo Home Assistant com Alexa Media Player; entrada por
@@ -334,10 +336,10 @@ skill própria e fila SQS, sem nada exposto no i7. Fichas 21 e 22 (proposta). Co
 Ficha 23. Ferramentas de monitorar e controlar o i7, sem comando livre. Passo a passo: `docs/CONTROLE.md`.
 - [x] 13.1 Container `controle` (socket do Docker, ações fixas, token) e ferramentas `consultar_servidor`,
   `consultar_logs_servico`, `controlar_servico` e `controlar_i7`, com testes
-- [ ] ⚑ 13.2 Leonardo: deploy no i7 (`CONTROLE_TOKEN`, perfil `controle`) e teste pelo app
+- [ ] ⚑ 13.2 (2026-12-25: no ar no i7; falta só o teste pelo app) Leonardo: deploy no i7 (`CONTROLE_TOKEN`, perfil `controle`) e teste pelo app
 - [ ] ⚑ 13.3 Leonardo: BIOS "After Power Loss = Power On" e o teste da tomada pela Alexa (`docs/CONTROLE.md`)
 - [x] 13.4 Pluggy: pendente entra (cartão até a fatura fechar) e releitura de 45 dias (Ficha 10, regras 5 e 10, 2026-12-05)
-- [ ] 13.5 Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
+- [ ] 13.5 (Ficha 25; passo C1 da sprint) Pluggy: avisar também item `OUTDATED` ou com última atualização velha (o worker só trata `LOGIN_ERROR`)
 
 ## Melhorias anotadas (Leonardo, 2026-10-18)
 Vieram da análise do vault de 2026-10-18. O lado do vault já está feito (D4 de `decisoes-do-vault`): campo

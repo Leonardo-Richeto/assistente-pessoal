@@ -1113,6 +1113,10 @@ nem trecho longo; senha, token e chave nunca. Fato medível ainda não registrad
    começo (8 letras ou mais). Compra no Mercado Livre, na Amazon, na Shopee ou por intermediário (Mercado Pago, PagSeguro, PicPay, PayPal) não herda categoria de outra compra lá; compra parcelada conta uma vez. Os gastos já
    gravados com "Shopping" genérico foram recategorizados uma vez, em 2026-10-30, pelo `conferir_gastos` (197, com
    auditoria), com o sim do Leonardo.
+   **Aprovado em 2026-12-25 (Leonardo, "sim" na decisão 4 da sprint):** quando o Leonardo corrige a categoria de uma
+   loja, a correção vale para os próximos gastos dela, antes da tradução da categoria do Pluggy e do histórico. A última
+   correção vence. Marketplace e intermediário continuam fora. IOF e serviços pessoais ganham regra própria. Gasto já
+   conferido nunca muda sozinho. O assistente pode sugerir a conferência em lote por loja, com um só sim.
 8. **Conferência, tudo de uma vez:** gasto novo do banco entra "a conferir". O `contexto_inicial` diz quantos há; o
    assistente avisa uma vez na conversa ("5 gastos do Nubank para conferir; quer ver?") e, com o sim, mostra todos
    com a sugestão (`gastos_a_conferir`). O Leonardo corrige só os errados; `conferir_gastos` grava. A mensagem do
@@ -1327,8 +1331,20 @@ cofre, cópia de uso no `.env`; ele grava no cofre em 2026-10-27. 5. Não usa ge
 
 ## Ficha 13 — Resumo da manhã
 
-- **Status:** rascunho da Fase 9, o Treinador (Leonardo, 2026-10-31: vai para o fim do plano). Volta a proposta
-  quando a Fase 9 começar. Origem: `PLANO.md` 9.1 (era 5.1).
+- **Status:** aprovada com mudança (Leonardo, 2026-12-25): sai às 06:30 pelo Telegram, com valores. Vale a seção
+  "Mudança de 2026-12-25"; o texto de 2026-10-31 fica como histórico. Origem: `PLANO.md` 9.1 (era 5.1).
+
+### Mudança de 2026-12-25 — status: aprovada (Leonardo), substitui as regras 2, 3, 4, 6 e 9 e "Onde viveria"
+
+1. **Montagem:** por regra, no i7, sem IA e sem gastar cota. Não depende da nuvem.
+2. **Entrega:** uma mensagem por dia no Telegram do Leonardo, às 06:30, **com valores e lojas**: só ele tem acesso.
+3. **Conteúdo, até 12 linhas:** alertas abertos (Ficha 25), o que a VM entregou à noite, decisões esperando, gastos de
+   ontem com valores e lojas, gastos a conferir, horas de ontem por projeto e a próxima ação de cada projeto ativo. A
+   próxima ação vem do `onde-parei` do vault, montado só para leitura.
+4. **Sem agenda:** o Leonardo usa pouco a agenda; ela volta quando a 4.2 for feita.
+5. **Sem novidade:** uma linha. **Fonte fora do ar:** "não consegui ler".
+6. Continuam valendo: um resumo por dia, só leitura, dado de fora é dado, só a instância do Leonardo e nenhum número no
+   vault.
 - **Por quê:** o Leonardo começa o dia sabendo o que tem na agenda, quanto gastou ontem e o que espera por ele,
   sem abrir conversa nem pedir.
 - **Onde viveria:** rotina agendada do Claude Code na nuvem (claude.ai/code/routines), com os conectores do
@@ -2116,3 +2132,41 @@ texto livre pela Fase 8.4.
 O executor fica limitado a ler, editar e testar a cópia isolada do agente WhatsApp, conforme a versão aprovada.
 Sem commit pelo executor, push, deploy, migração real, acesso à produção ou mensagens externas.
 A aprovação não liga o conector nem o executor.
+
+**Projeto `assistente-pessoal` na fila (Leonardo, 2026-12-25; D34):** entra com os mesmos limites. O perfil dele (teste,
+modelo por passo e `.env` fictício) é escrito pelo dono na VM e no integrador, nunca pela fila. Projeto sem perfil é
+recusado.
+
+---
+
+## Ficha 25 — Avisos da casa e metas
+
+- **Status:** aprovada (Leonardo, 2026-12-25, decisões 6 e 7 e "eu autorizo fazer tudo" da sprint). Texto do Opus 5.6.
+- **Onde vive:** avisos e metas só na instância do Leonardo, pelo mesmo Telegram dos avisos da fila (D30).
+
+### Regra: avisos
+
+1. **Um alerta avisa ao abrir e ao resolver.** Enquanto está aberto, não repete.
+2. **Texto fixo por tipo de alerta.** Valores são permitidos; segredo, nunca. Texto de fora não entra como instrução.
+3. **Primeiras origens:** backup sem resultado bom há mais de 26 h; Pluggy com erro ou desatualizado; saúde do disco
+   (setores, liga e desliga, uso); câmera (conferência com falha, trecho com duração absurda, vídeo sem áudio).
+4. **O HD de backup não é acordado para avisar.** Quem grava nele deixa o resultado num arquivo no SSD, e o aviso lê o
+   arquivo.
+5. **Canal fora do ar não perde o alerta:** ele continua na fila de envio.
+6. **Backup tem prioridade sobre a câmera:** com alerta de setor ou menos de 100 GB livres no HD, a cópia da câmera
+   para. Nada é apagado por isso.
+7. **Sem aviso de vencimento de conta** (decisão de 2026-10-17, mantida).
+
+### Regra: metas
+
+1. **Até 3 metas ativas.** As primeiras são horas no projeto principal, treinos por semana e sono médio.
+2. **O alvo é do Leonardo.** Ele cria e muda a meta pelo chat. Meta sem alvo só mostra o valor medido.
+3. **Domingo, 19:00:** o feito contra a meta, a comparação com a mediana de 4 semanas e uma pergunta: "o que muda na
+   próxima?".
+4. **Sem dado não é falha.** Treino e sono só têm dado quando ele importa o `export.zip`; até lá, aparecem como "sem
+   dado", sem cobrança.
+5. **Sem cobrança repetida:** uma mensagem por semana.
+
+### Decisões em aberto
+
+1. Os alvos das 3 metas, depois de 2 semanas de medida.
