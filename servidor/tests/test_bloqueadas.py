@@ -122,7 +122,7 @@ async def test_so_permitidas_aparecem_nas_pecas(app):
         "listar_categorias_gasto", "registrar_atividade", "registrar_gasto", "registrar_ponto", "vincular_nota",
         "gastos_a_conferir", "conferir_gastos", "conciliar_gastos",
         "consultar_saude", "resumo_saude", "resumo_periodo", "gastos_recorrentes", "previsao_do_mes",
-        "consultar_tempo_projetos",
+        "consultar_tempo_projetos", "definir_meta", "consultar_metas",
     }
 
 

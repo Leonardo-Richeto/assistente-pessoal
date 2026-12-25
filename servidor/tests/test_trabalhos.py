@@ -829,8 +829,8 @@ def test_migracao_repete_sem_perder_dado_e_reaplica_grants_e_gatilhos(amb, pg_ur
         assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0008"
     _alembic(pg_url, "upgrade", "head")  # reaproveita as tabelas e repete GRANTs e gatilhos
     with amb.dono.connect() as cx:
-        # A head passou a ser a 0014 (tipo `manha` das notificações); a 0009 continua reaplicando GRANTs e gatilhos.
-        assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0014"
+        # A head passou a ser a 0015 (metas); a 0009 continua reaplicando GRANTs e gatilhos.
+        assert cx.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0015"
     assert amb.linhas(select(func.count(Trabalho.id))) == antes
     assert amb.fila.consultar_trabalho(j)["estado"] == "reservado"
     with pytest.raises(DBAPIError), amb.dono.begin() as cx:

@@ -19,6 +19,8 @@
   um só aviso com os dois momentos. O aviso de alerta que esgotou as tentativas volta à fila depois de 1 h.
 - Resumo da manhã (Ficha 13, manha.py): às 06:30, um por dia e por titular (chave `manha:<titular>:<data>`). A linha
   guarda só a data; o texto é montado no envio. A partir das 12:00, ou em outro dia, não sai mais.
+- Revisão da semana (Ficha 25, metas.py): domingo às 19:00, uma por semana (chave `semana:<titular>:<ano>-<semana ISO>`),
+  só com meta em vigor. Mesmo esquema do resumo da manhã, até as 23:00 do domingo.
 - Envio externo desligado até o titular escolher o canal (Ficha 24): sem NOTIFICACOES_CANAL, `vigiar` não sobe.
 """
 
@@ -39,9 +41,9 @@ from sqlalchemy import String, and_, cast, exists, func, literal, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from . import alertas, manha
+from . import alertas, manha, metas
 from .db import Bancos
-from .modelos import Alerta, Auditoria, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
+from .modelos import Alerta, Auditoria, Meta, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
 
 log = logging.getLogger("assistente.notificacoes")
 
@@ -49,7 +51,7 @@ TENTATIVAS_MAX = 5
 ESPERAS_S = (5, 15, 30, 60)
 INTERVALO_S = 10
 ESPERA_ALERTA = timedelta(hours=1)  # aviso de alerta que esgotou as tentativas volta à fila depois disto
-ESPERA_MANHA = timedelta(minutes=10)  # o resumo da manhã tenta de novo depois disto, até manha.LIMITE_ENVIO
+ESPERA_DO_DIA = timedelta(minutes=10)  # resumo da manhã e revisão da semana tentam de novo depois disto, até o LIMITE_ENVIO
 RESUMO_HORA = 20  # resumo do dia às 20 h (America/Sao_Paulo), uma vez por dia
 FUSO = ZoneInfo("America/Sao_Paulo")
 FERRAMENTA = "caixa_de_saida"
@@ -183,8 +185,11 @@ def _inserir(s: Session, linhas: list[dict]) -> list[int]:
 class CaixaDeSaida:
     def __init__(self, bancos: Bancos, titular: str, agora: Callable[[], datetime] | None = None,
                  fuso: ZoneInfo = FUSO, resumo_hora: int = RESUMO_HORA,
-                 resumo_manha: Callable[[datetime], tuple[str, str]] | None = None):
-        self.resumo_manha = resumo_manha  # monta (título, texto) do resumo da manhã; None não o gera
+                 resumo_manha: Callable[[datetime], tuple[str, str]] | None = None,
+                 resumo_semana: Callable[[datetime], tuple[str, str] | None] | None = None):
+        # Montam (título, texto) na hora do envio; None aqui não gera o aviso. Só saem no próprio dia, até o limite.
+        self.resumo_manha, self.resumo_semana = resumo_manha, resumo_semana
+        self._do_dia = {"manha": (resumo_manha, manha.LIMITE_ENVIO), "semana": (resumo_semana, metas.LIMITE_ENVIO)}
         self.bancos, self.titular, self.fuso, self.resumo_hora = bancos, titular, fuso, resumo_hora
         self._agora = agora or (lambda: datetime.now(timezone.utc))
 
@@ -237,6 +242,12 @@ class CaixaDeSaida:
             dia = local.date().isoformat()
             yield {**base, "chave": f"manha:{self.titular}:{dia}", "tipo": "manha", "trabalho_id": None,
                    "conteudo": {"data": dia}}
+        if (self.resumo_semana and local.weekday() == metas.DOMINGO
+                and metas.HORARIO <= local.time() < metas.LIMITE_ENVIO
+                and s.scalar(select(Meta.id).where(Meta.desfeito.is_(False)).limit(1)) is not None):
+            ano, semana, _ = local.isocalendar()
+            yield {**base, "chave": f"semana:{self.titular}:{ano}-{semana:02d}", "tipo": "semana", "trabalho_id": None,
+                   "conteudo": {"data": local.date().isoformat()}}
         if local.hour >= self.resumo_hora:
             # titular tem até 80 caracteres: a chave inteira cabe nos 120 da coluna, sem cortar (sem colisão)
             yield {**base, "chave": f"resumo:{self.titular}:{local.date().isoformat()}", "tipo": "resumo",
@@ -309,15 +320,17 @@ class CaixaDeSaida:
             if n is None:
                 return None
             resolvido_junto = False
-            if n.tipo == "manha":
+            if n.tipo in self._do_dia:
+                resumo, limite = self._do_dia[n.tipo]
                 local = agora.astimezone(self.fuso)
-                if not (self.resumo_manha and n.conteudo["data"] == local.date().isoformat()
-                        and local.time() < manha.LIMITE_ENVIO):
-                    n.estado, n.ultimo_erro = "falhou", "fora do horário"
+                no_horario = resumo and n.conteudo["data"] == local.date().isoformat() and local.time() < limite
+                montado = resumo(agora) if no_horario else None
+                if montado is None:  # sem texto no horário: as metas foram desfeitas depois de o aviso entrar na fila
+                    n.estado, n.ultimo_erro = "falhou", "sem meta em vigor" if no_horario else "fora do horário"
                     s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="falhou",
                                     dados={"tentativas": n.tentativas, "erro": n.ultimo_erro}, autor=AUTOR))
                     return "falharam"
-                titulo, texto = self.resumo_manha(agora)
+                titulo, texto = montado
             elif n.tipo == "alerta":
                 titulo, texto, resolvido_junto = self._montar_alerta(s, n)
             else:
@@ -329,8 +342,8 @@ class CaixaDeSaida:
                 n.ultimo_erro = (str(erro) if isinstance(erro, ErroEnvio) else type(erro).__name__)[:120]
                 # Aviso de alerta que voltou à fila ganha outra série de tentativas; o total em `tentativas` não desce.
                 na_serie = (n.tentativas - 1) % TENTATIVAS_MAX + 1
-                if na_serie == TENTATIVAS_MAX and n.tipo == "manha":  # tenta de novo até o limite do dia
-                    n.proxima_em = agora + ESPERA_MANHA
+                if na_serie == TENTATIVAS_MAX and n.tipo in self._do_dia:  # tenta de novo até o limite do dia
+                    n.proxima_em = agora + ESPERA_DO_DIA
                     return "adiadas"
                 if na_serie == TENTATIVAS_MAX:
                     n.estado = "falhou"
@@ -392,7 +405,8 @@ def main(argv=None) -> int:  # pragma: no cover - serviço
         raise SystemExit("Falta FILA_TITULAR.")
     bancos = Bancos.de_urls(os.environ["DATABASE_URL_LEITURA"], os.environ["DATABASE_URL_ESCRITA"])
     resumo = functools.partial(manha.montar, bancos, titular, os.environ.get("VAULT_PATH", ""))
-    CaixaDeSaida(bancos, titular, resumo_manha=resumo).vigiar(canal)
+    CaixaDeSaida(bancos, titular, resumo_manha=resumo,
+                 resumo_semana=functools.partial(metas.montar, bancos)).vigiar(canal)
     return 0
 
 

@@ -196,6 +196,7 @@ ESCRITAS_BANCO = [
     ("vincular_nota", {"tipo": "gasto", "id": 1, "caminho": f"00-inbox/{AWS}.md"}, "aws"),
     ("marcar_desatualizada", {"caminho": HORTA, "motivo": f"tem password={SENHA}"}, "cabecalho_auth"),
     ("conferir_gastos", {"itens": [{"id": 1, "categoria": f"lazer {AWS}"}]}, "aws"),
+    ("definir_meta", {"tipo": "horas_projeto", "projeto": f"projeto {AWS}", "alvo": 5}, "aws"),
 ]
 
 

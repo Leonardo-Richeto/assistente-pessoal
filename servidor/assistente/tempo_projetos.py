@@ -1,7 +1,7 @@
 """Tempo ativo, commits e tokens das sessões do Claude Code por projeto e semana (Passo C6).
 
-Funções puras sobre linhas da tabela `sessoes`; quem consulta (e escolhe a versão mais nova de cada sessão) é
-`consultar_tempo_projetos`, em banco.py.
+`ultimas_versoes` monta a consulta (a versão mais nova de cada sessão); o resto são funções puras sobre as linhas dela.
+Quem usa: `consultar_tempo_projetos` (banco.py) e a meta de horas (metas.py).
 """
 
 from collections import defaultdict
@@ -10,7 +10,20 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import Select, and_, func, select
+
+from .modelos import Sessao
 from .sessoes import CAMPOS_TOKENS
+
+
+def ultimas_versoes(de: datetime, ate: datetime) -> Select:
+    """Sessões terminadas em [de, ate), em UTC. Só a versão mais nova de cada uma, mesmo que termine depois do período:
+    a sessão retomada noutra semana não conta nas duas."""
+    ultima = (select(Sessao.sessao, func.max(Sessao.fim).label("fim")).where(Sessao.fim >= de)
+              .group_by(Sessao.sessao).subquery())
+    return (select(Sessao.projeto, Sessao.fim, Sessao.ativo_min, Sessao.tokens, Sessao.commits, Sessao.parcial)
+            .join(ultima, and_(Sessao.sessao == ultima.c.sessao, Sessao.fim == ultima.c.fim))
+            .where(Sessao.fim < ate))
 
 
 def segunda_da_semana(momento: datetime, tz: ZoneInfo) -> date:

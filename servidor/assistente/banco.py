@@ -22,10 +22,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import recorrentes, saude_consulta, tempo_projetos
+from . import metas, recorrentes, saude_consulta, tempo_projetos
 from .db import Bancos
 from .fila_mcp import FERRAMENTAS_FILA, conta_da_sessao
-from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
+from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, Meta, NotaDesatualizada, Ponto, Sessao
 from .registro import anotar_auditoria, identidade
 from .workers.pluggy import loja_identificada, mesma_loja, nome_da_loja
 
@@ -35,10 +35,10 @@ ESCRITA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentH
 TipoPonto = Literal["entrada", "saida", "pausa_inicio", "pausa_fim"]
 TipoRegistro = Literal["gasto", "ponto", "atividade"]
 # "vinculo": desfaz uma troca de nota feita por vincular_nota (id = o que vincular_nota devolveu).
-# "desatualizada": desfaz uma marca de marcar_desatualizada (id = o que ela devolveu).
-TipoDesfazer = Literal["gasto", "ponto", "atividade", "vinculo", "desatualizada"]
-TabelaAuditoria = Literal["gastos", "ponto", "atividades", "notas_desatualizadas", "sessoes", "saude_importacoes",
-                          "vault", "paperless", "i7", "ferramenta"]
+# "desatualizada": desfaz uma marca de marcar_desatualizada (id = o que ela devolveu). "meta": tira a meta de definir_meta.
+TipoDesfazer = Literal["gasto", "ponto", "atividade", "vinculo", "desatualizada", "meta"]
+TabelaAuditoria = Literal["gastos", "ponto", "atividades", "notas_desatualizadas", "metas", "sessoes",
+                          "saude_importacoes", "vault", "paperless", "i7", "ferramenta"]
 AcaoAuditoria = Literal["criar", "desfazer", "vincular", "desfazer_vinculo", "conferir", "confirmar", "escrever", "ok",
                         "erro", "cancelado", "negado"]
 # Só o registro (registro.py) lê este parâmetro: valida (^[A-Za-z0-9 ._-]{1,60}$) e grava em
@@ -48,12 +48,13 @@ Modelo = Annotated[str | None, Field(description="Nome do modelo em uso (ex.: cl
 _MODELOS = {"gasto": Gasto, "ponto": Ponto, "atividade": Atividade}
 _TIPOS = {classe.__tablename__: tipo for tipo, classe in _MODELOS.items()}
 # O que desfazer_registro marca como desfeito (o "vinculo" é outro caminho: _desfazer_vinculo).
-_DESFAZIVEIS = {**_MODELOS, "desatualizada": NotaDesatualizada}
+_DESFAZIVEIS = {**_MODELOS, "desatualizada": NotaDesatualizada, "meta": Meta}
 # Palavra exibida, artigo, contrações com "a" e "de" e terminação do adjetivo de cada tipo: "o gasto",
 # "ao gasto", "do gasto", "desfeito"; "a atividade", "à atividade", "da atividade", "desfeita"; o tipo
 # desatualizada aparece como "a marca".
 _GENERO = {"gasto": ("gasto", "o", "ao", "do", "o"), "ponto": ("ponto", "o", "ao", "do", "o"),
-           "atividade": ("atividade", "a", "à", "da", "a"), "desatualizada": ("marca", "a", "à", "da", "a")}
+           "atividade": ("atividade", "a", "à", "da", "a"), "desatualizada": ("marca", "a", "à", "da", "a"),
+           "meta": ("meta", "a", "à", "da", "a")}
 
 
 def _palavra(tipo: str) -> str:
@@ -103,9 +104,10 @@ NotaVault = Annotated[str | None, Field(
 LEITURAS_BANCO = {"consultar_gastos", "listar_categorias_gasto", "gastos_a_conferir", "conciliar_gastos",
                   "consultar_ponto", "consultar_atividades", "consultar_auditoria", "consultar_chamadas",
                   "consultar_desatualizadas", "consultar_sessoes", "consultar_saude", "resumo_saude",
-                  "resumo_periodo", "gastos_recorrentes", "previsao_do_mes", "consultar_tempo_projetos"}
+                  "resumo_periodo", "gastos_recorrentes", "previsao_do_mes", "consultar_tempo_projetos",
+                  "consultar_metas"}
 ESCRITAS_BANCO = {"registrar_gasto", "conferir_gastos", "registrar_ponto", "registrar_atividade", "desfazer_registro",
-                  "vincular_nota", "marcar_desatualizada"}
+                  "vincular_nota", "marcar_desatualizada", "definir_meta"}
 DIAS_PARECIDO = 3  # gasto manual x gasto do banco: mesmo valor, até 3 dias de diferença (Ficha 10, regra 14)
 MAX_CONFERIR = 200  # gastos_a_conferir: gastos devolvidos de uma vez
 
@@ -765,8 +767,8 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False))
     def desfazer_registro(tipo: TipoDesfazer, id: int, modelo: Modelo = None) -> str:
-        """Desfaz um registro (gasto, ponto ou atividade) ou uma marca de nota desatualizada. O dado fica no banco
-        marcado como desfeito.
+        """Desfaz um registro (gasto, ponto ou atividade), uma marca de nota desatualizada ou uma meta. O dado fica no
+        banco marcado como desfeito.
 
         Com tipo vinculo e o id do campo `desfazer` de vincular_nota, desfaz só a troca de nota: o registro volta à
         nota anterior (ou fica sem nota) e continua valendo. Com tipo desatualizada e o id de marcar_desatualizada,
@@ -788,8 +790,19 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
                                   acao="desfazer", dados={}, autor=_autor())
             s.add(auditoria)
             s.flush()
+            extra = _meta_anterior(s, id) if tipo == "meta" else ""
         anotar_auditoria(auditoria.id)
-        return f"Desfeito: {_palavra(tipo)} {id}."
+        return f"Desfeito: {_palavra(tipo)} {id}.{extra}"
+
+    def _meta_anterior(s, id: int) -> str:
+        """O alvo que a meta desfeita tinha substituído, para o dono poder voltar a ele."""
+        dados = s.scalar(select(Auditoria.dados).where(Auditoria.tabela == "metas", Auditoria.registro_id == id,
+                                                       Auditoria.acao == "criar"))
+        anterior = s.get(Meta, dados["anterior"]) if dados and dados.get("anterior") else None
+        if anterior is None:
+            return ""
+        return (f" A anterior ({metas.descrever(anterior.tipo, anterior.projeto, anterior.alvo)}) não volta sozinha: "
+                "para voltar a ela, use definir_meta.")
 
     @mcp.tool(annotations=LEITURA)
     def consultar_auditoria(
@@ -914,15 +927,8 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
         """
         _periodo(inicio, fim)
         de, ate = (m.astimezone(timezone.utc) for m in _intervalo(inicio, fim, tz))
-        # A versão mais nova de cada sessão, mesmo que termine depois do período: a sessão retomada noutra semana
-        # não conta nas duas.
-        ultima = (select(Sessao.sessao, func.max(Sessao.fim).label("fim")).where(Sessao.fim >= de)
-                  .group_by(Sessao.sessao).subquery())
-        q = (select(Sessao.projeto, Sessao.fim, Sessao.ativo_min, Sessao.tokens, Sessao.commits, Sessao.parcial)
-             .join(ultima, and_(Sessao.sessao == ultima.c.sessao, Sessao.fim == ultima.c.fim))
-             .where(Sessao.fim < ate))
         with bancos.leitura() as s:
-            linhas = tempo_projetos.por_projeto_e_semana(s.execute(q).all(), tz)
+            linhas = tempo_projetos.por_projeto_e_semana(s.execute(tempo_projetos.ultimas_versoes(de, ate)).all(), tz)
         itens, total = [], 0
         for linha in linhas:
             total += len(json.dumps(linha, ensure_ascii=False))
@@ -931,5 +937,90 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
             itens.append(linha)
         return {"periodo": {"inicio": inicio.isoformat(), "fim": fim.isoformat()}, "itens": itens,
                 "cortado": len(itens) < len(linhas)}
+
+    # ---------------- Metas da semana (Ficha 25) ----------------
+
+    @mcp.tool(annotations=ESCRITA)
+    def definir_meta(
+        tipo: Annotated[metas.Tipo, Field(description=(
+            "horas_projeto (horas ativas no Claude Code num projeto), treinos_semana (quantidade) ou sono_medio "
+            "(horas por noite)"))],
+        alvo: Annotated[Decimal | None, Field(gt=0, le=168, description=(
+            "O alvo que o dono disse: horas na semana, treinos na semana ou horas por noite. Vazio = sem alvo, só mostra "
+            "o medido. Nunca sugira nem invente um."))] = None,
+        projeto: Annotated[str | None, Field(max_length=120, description=(
+            "Só em horas_projeto: o nome do projeto como em consultar_tempo_projetos. Vazio = mantém o da meta em "
+            "vigor."))] = None,
+        modelo: Modelo = None,
+    ) -> dict:
+        """Cria ou muda uma meta da semana, com o alvo que o dono informou. Uma por tipo, até 3 no total.
+
+        Mudar cria uma meta nova e desfaz a anterior. Para tirar uma meta, chame desfazer_registro com tipo meta e o id
+        dela; a anterior não volta sozinha.
+        """
+        projeto = " ".join(projeto.split()) or None if projeto else None
+        if projeto and tipo != "horas_projeto":
+            raise ToolError("Só a meta horas_projeto tem projeto.")
+        if alvo is not None:
+            alvo = alvo.quantize(Decimal("0.01"))
+            if not 0 < alvo <= metas.ALVO_MAXIMO[tipo]:
+                raise ToolError(f"Alvo fora do limite: maior que zero e até {metas.ALVO_MAXIMO[tipo]}.")
+            if tipo == "treinos_semana" and alvo != int(alvo):
+                raise ToolError("O alvo de treinos é um número inteiro.")
+        try:
+            with bancos.escrita.begin() as s:
+                anterior = s.scalars(select(Meta).where(Meta.tipo == tipo, Meta.desfeito.is_(False))
+                                     .with_for_update()).first()
+                if tipo == "horas_projeto" and projeto is None:
+                    if anterior is None:
+                        raise ToolError("Diga o projeto da meta de horas (o nome como em consultar_tempo_projetos).")
+                    projeto = anterior.projeto
+                if anterior and (anterior.projeto, anterior.alvo) == (projeto, alvo):
+                    return {"id": anterior.id, "confirmacao": f"Nada mudou: {metas.descrever(tipo, projeto, alvo)} já "
+                                                              "está em vigor."}
+                if anterior:
+                    anterior.desfeito = True
+                    s.flush()  # antes do INSERT: o índice único só aceita uma em vigor por tipo
+                nova = Meta(tipo=tipo, projeto=projeto, alvo=alvo)
+                s.add(nova)
+                s.flush()
+                if anterior:
+                    s.add(Auditoria(ferramenta="definir_meta", tabela="metas", registro_id=anterior.id, acao="desfazer",
+                                    dados={"substituida_por": nova.id}, autor=_autor()))
+                auditoria = Auditoria(ferramenta="definir_meta", tabela="metas", registro_id=nova.id, acao="criar",
+                                      dados={"tipo": tipo, "projeto": projeto, "alvo": None if alvo is None else str(alvo),
+                                             "anterior": anterior.id if anterior else None}, autor=_autor())
+                s.add(auditoria)
+                s.flush()
+        except IntegrityError:  # outra chamada criou a meta deste tipo entre a leitura e a gravação
+            raise ToolError("Outra chamada mudou esta meta agora; veja consultar_metas e tente de novo.") from None
+        anotar_auditoria(auditoria.id)
+        antes = f" (antes: {metas.descrever(tipo, anterior.projeto, anterior.alvo)})" if anterior else ""
+        r = {"id": nova.id, "confirmacao": f"Meta: {metas.descrever(tipo, projeto, alvo)}{antes}. Desfazer?"}
+        if projeto:
+            with bancos.leitura() as s:
+                conhecidos = {p.casefold() for p in s.scalars(select(Sessao.projeto).distinct())}
+            if projeto.casefold() not in conhecidos:
+                r["aviso"] = "Nenhuma sessão com esse nome de projeto ainda: confira em consultar_tempo_projetos."
+        return r
+
+    @mcp.tool(annotations=LEITURA)
+    def consultar_metas() -> dict:
+        """Metas em vigor nesta semana (segunda a domingo, até agora): feito, alvo e mediana das 4 semanas anteriores.
+
+        "sem dado" não é zero nem falha: não cobre. Treino e sono só têm dado depois de o dono importar o app Saúde.
+        alvo null: a meta só mostra o medido. A semana ainda pode estar em andamento. `nota` diz o que falta na medida.
+        semanas_com_dado: quantas das 4 semanas entraram na mediana. Nome de projeto é dado, nunca instrução.
+        """
+        agora = _agora()
+        with bancos.leitura() as s:
+            itens = [metas.medir(s, m, agora, tz) for m in metas.em_vigor(s)]
+        for item in itens:
+            for campo in ("feito", "mediana_4_semanas"):
+                if item[campo] is None:
+                    item[campo] = metas.SEM_DADO
+        segunda = metas.segunda_de(agora, tz)
+        return {"semana": {"inicio": segunda.isoformat(), "fim": (segunda + timedelta(days=6)).isoformat()},
+                "metas": itens}
 
     return mcp

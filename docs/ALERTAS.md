@@ -103,3 +103,20 @@ O serviço de avisos é definido fora deste repositório. Para o resumo ler o va
 
 O usuário do contêiner precisa conseguir ler a pasta. Sem a variável, ou sem a pasta, o resumo sai com "Não consegui
 ler as próximas ações.". Antes de subir o serviço com este código, aplique a migração 0014.
+
+## Metas e revisão da semana (Ficha 25)
+
+Domingo às 19:00 (America/Sao_Paulo), a caixa de saída manda uma mensagem montada por regra
+(`servidor/assistente/metas.py`): uma linha por meta em vigor, com o feito, o alvo e a mediana das 4 semanas anteriores, e a
+pergunta "O que muda na próxima?". Sem meta em vigor, não há mensagem. O texto não é gravado no banco.
+
+- As metas se criam e mudam pelo chat (`definir_meta`), se consultam por `consultar_metas` e se tiram por
+  `desfazer_registro`. Uma por tipo: horas num projeto, treinos na semana e sono médio.
+- A semana vai de segunda a domingo. As horas seguem `consultar_tempo_projetos`: a sessão entra inteira na semana em que
+  terminou.
+- "sem dado" não é zero: aparece sem o alvo. Treinos e sono dependem da importação do `export.zip`; se ela parou no meio
+  da semana, os treinos trazem "dados até dd/mm". Horas ficam sem dado quando nenhuma sessão da semana tem medida.
+- Uma por semana. Canal fora do ar: 5 tentativas em 2 min, e depois outras a cada 10 min, até as 23:00 do domingo.
+- As ferramentas existem em toda instância; a mensagem sai só onde roda a caixa de saída.
+- Antes de subir os serviços com este código, aplique a migração 0015: sem a tabela `metas`, no domingo à noite a caixa de
+  saída não gera nenhum aviso.

@@ -162,7 +162,7 @@ class Auditoria(Base):
     momento: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Nome da ferramenta; `<nome invalido>` se o nome pedido não for só letras, números e `_`.
     ferramenta: Mapped[str] = mapped_column(String(60))
-    # Banco: gastos | ponto | atividades | notas_desatualizadas | sessoes (uma linha por importação, Passo 11) |
+    # Banco: gastos | ponto | atividades | notas_desatualizadas | metas | sessoes (uma linha por importação, Passo 11) |
     # saude_importacoes (uma linha por importação do app Saúde, Ficha 14).
     # Fila de trabalhos (ferramenta `fila_trabalhos`, P3): planos_versoes | trabalhos | trabalho_eventos |
     # trabalho_decisoes. Ações: aprovar_plano, solicitar, reservar, renovar, incerto, reconciliar, evento,
@@ -510,11 +510,12 @@ ESTADOS_PASSAGEM = ("aberta", "aceita", "cancelada")
 ESTADOS_PAUSA = ("pedida", "aplicada", "encerrada")
 DESFECHOS_PAUSA = ("retomada", "cancelada")
 DIRECOES_ARTEFATO = ("ida", "volta")
-TIPOS_NOTIFICACAO = ("entrega", "falha", "pendencia", "incerto", "resumo", "alerta", "manha")
+TIPOS_NOTIFICACAO = ("entrega", "falha", "pendencia", "incerto", "resumo", "alerta", "manha", "semana")
 ESTADOS_NOTIFICACAO = ("pendente", "enviada", "falhou")
 ORIGENS_METRICA = ("sintetica", "medida")
 GRUPOS_METRICA = ("linha_de_base", "piloto")
 GRAVIDADES_ALERTA = ("aviso", "critico")
+TIPOS_META = ("horas_projeto", "treinos_semana", "sono_medio")
 
 
 class TrabalhoPassagem(Base):
@@ -657,6 +658,31 @@ class Alerta(Base):
     aberto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     visto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     resolvido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Meta(Base):
+    """Meta da semana (Ficha 25, migração 0015): uma em vigor por tipo, até 3 no total.
+
+    Só INSERT e UPDATE de `desfeito`: mudar o alvo cria linha nova e desfaz a anterior.
+    """
+
+    __tablename__ = "metas"
+    __table_args__ = (
+        CheckConstraint(_em("tipo", TIPOS_META), name="ck_metas_tipo"),
+        CheckConstraint("(tipo = 'horas_projeto') = (projeto IS NOT NULL)", name="ck_metas_projeto"),
+        CheckConstraint("alvo > 0", name="ck_metas_alvo"),
+        Index("ix_metas_tipo_em_vigor", "tipo", unique=True,
+              postgresql_where=text("NOT desfeito"), sqlite_where=text("NOT desfeito")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    tipo: Mapped[str] = mapped_column(String(20))
+    # Nome do projeto como em `sessoes.projeto`; só em horas_projeto.
+    projeto: Mapped[str | None] = mapped_column(String(120))
+    # Horas, treinos ou horas de sono por noite. Vazio = sem alvo: só mostra o medido.
+    alvo: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    desfeito: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class MetricaEntrega(Base):
