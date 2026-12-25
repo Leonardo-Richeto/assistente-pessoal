@@ -5,16 +5,18 @@ Por padrão usa SQLite. Para rodar contra Postgres: TEST_DATABASE_URL=postgresql
 
 import os
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from assistente.banco import criar_servidor_banco
 from assistente.db import Bancos
-from assistente.modelos import Base
+from assistente.modelos import Base, Gasto
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
@@ -77,6 +79,37 @@ async def test_diario_busca(servidor):
     hoje = datetime.now(TZ).date()
     achados = await chamar(servidor, "consultar_atividades", inicio=str(hoje - timedelta(days=1)), fim=str(hoje), busca="trabalho")
     assert [a["descricao"] for a in achados] == ["Revisei o PR do gateway"]
+
+
+async def test_a_conferir_agrupa_por_loja(tmp_path):
+    url = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'teste.db'}"
+    engine = create_engine(url)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    linhas = [("Padaria Ficticia", "10.00", "alimentação"), ("Loja Ficticia Centro", "5.00", "compras"),
+              ("Compra no débito|LOJA FICTICIA CENT", "7.50", "compras"), ("Loja Ficticia Centro", "1.00", "lazer"),
+              ("Loja Ficticia Centro", "2.00", "compras"), ("Amazon*Ficticio", "3.00", "compras"),
+              ("Transferência enviada pelo Pix", "4.00", "transferência")]
+    with Session(engine) as s, s.begin():
+        gastos = [Gasto(data=date(2026, 10, n), valor=Decimal(v), descricao=d, categoria=c, origem="pluggy",
+                        id_externo=f"pluggy:{n}", conferido=False) for n, (d, v, c) in enumerate(linhas, 1)]
+        s.add_all(gastos)
+        s.flush()
+        ids = [g.id for g in gastos]
+    servidor = criar_servidor_banco(Bancos.de_urls(url, url), TZ)
+
+    r = await chamar(servidor, "gastos_a_conferir")
+    assert r["total"] == 7  # marketplace e Pix sem nome continuam na lista, só não formam grupo
+    assert r["por_loja"] == [
+        {"loja": "Loja Ficticia Centro", "quantidade": 3, "soma": "14.50", "categoria": "compras",
+         "ids": [ids[1], ids[2], ids[4]]},
+        {"loja": "Padaria Ficticia", "quantidade": 1, "soma": "10.00", "categoria": "alimentação", "ids": [ids[0]]},
+        {"loja": "Loja Ficticia Centro", "quantidade": 1, "soma": "1.00", "categoria": "lazer", "ids": [ids[3]]},
+    ]
+
+    await chamar(servidor, "conferir_gastos", itens=[{"id": i} for i in r["por_loja"][0]["ids"]])
+    r = await chamar(servidor, "gastos_a_conferir")
+    assert r["total"] == 4 and [g["quantidade"] for g in r["por_loja"]] == [1, 1]
 
 
 async def test_categorias_ignoram_gasto_desfeito(servidor):
