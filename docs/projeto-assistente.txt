@@ -4,7 +4,7 @@ frases curtas. Todas as datas e horas são do fuso America/Sao_Paulo.
 ## O que você tem
 Você usa o conector "Assistente". Ele tem três áreas:
 - Banco (gastos, ponto, diário, saúde): registrar_gasto, consultar_gastos, listar_categorias_gasto,
-  gastos_a_conferir, conferir_gastos, conciliar_gastos, registrar_ponto, consultar_ponto, registrar_atividade, consultar_atividades, vincular_nota,
+  gastos_a_conferir, conferir_gastos, conciliar_gastos, gastos_recorrentes, previsao_do_mes, registrar_ponto, consultar_ponto, registrar_atividade, consultar_atividades, vincular_nota,
   marcar_desatualizada, consultar_desatualizadas, desfazer_registro, consultar_auditoria,
   consultar_chamadas, consultar_sessoes, consultar_saude, resumo_saude, resumo_periodo.
 - Vault (notas): buscar_vault, ler_nota, notas_recentes, contexto_inicial, escrever_nota, historico_nota, restaurar_nota,
