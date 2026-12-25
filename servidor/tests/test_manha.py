@@ -136,11 +136,19 @@ def test_blocos_na_ordem_da_ficha(amb, tmp_path):
             _sessao("sessao-dois", ontem, None, "projeto-b"))
     linhas = _linhas(amb, _vazio(tmp_path))
     assert linhas[0].startswith("Alerta crítico: backup fotos.")
-    assert linhas[1].startswith(f"VM: trabalho {j} (") and linhas[1].endswith("entregue")
+    assert linhas[1].startswith("VM entregou: 1 em ")
     assert linhas[2:] == [
         f"Decisão esperando no trabalho {d}", "Gastos de ontem: R$ 84,20 em 2", "R$ 64,20 em Mercado Inventado",
-        "R$ 20,00 em PADARIA FICTICIA", "Gastos a conferir: 1", "Ontem em projeto-a: 2,5 h",
-        "Ontem em projeto-b: sem medida"]
+        "R$ 20,00 em PADARIA FICTICIA", "Gastos a conferir: 1",
+        "Horas de ontem: projeto-a 2,5 h, projeto-b sem medida"]
+
+
+def test_uma_proxima_acao_por_projeto_com_o_nome_curto(tmp_path):
+    (tmp_path / "00-inbox").mkdir()
+    (tmp_path / "00-inbox" / "onde-parei.md").write_text(
+        "# Onde parei\n\n## Trabalho em andamento\n\n- **horta · canteiro novo (parado)**: x. Próximo: regar.\n"
+        "- **horta · cerca**: y. Próximo: pintar.\n- **oficina** (desde maio): z. Próximo: lixar.\n", encoding="utf-8")
+    assert M.bloco_proximas(str(tmp_path)) == ["Próximo em horta: regar.", "Próximo em oficina: lixar."]
 
 
 def test_limite_de_12_linhas_sem_esconder_bloco(amb, vault):

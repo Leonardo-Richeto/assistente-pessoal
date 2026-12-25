@@ -9,6 +9,7 @@
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
@@ -40,7 +41,7 @@ _MARCADOR = re.compile(r"^\s*(?:(?:[-*+]|\d+\.|#{3,6})[ \t]+)?(?:\[[ xX]\][ \t]*
 _FEITO = re.compile(r"^(?:[-*+]|\d+\.)[ \t]+\[[xX]\]")
 _PROXIMO = re.compile(r"pr[óo]ximo:", re.IGNORECASE)
 _LINK = re.compile(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]")
-_FIM_DO_NOME = re.compile(r":|\.\s| [—–-] |;")
+_FIM_DO_NOME = re.compile(r":|\.\s| [—–·-] |;| \(")
 
 
 def _limpo(texto: str, limite: int) -> str:
@@ -66,8 +67,10 @@ def bloco_entregas(bancos: Bancos, titular: str, agora: datetime) -> list[str]:
         trabalhos = s.execute(select(Trabalho.id, Trabalho.projeto, Trabalho.estado).where(
             Trabalho.titular == titular, Trabalho.estado.in_(("concluido", "falhou")),
             Trabalho.encerrado_em >= desde).order_by(Trabalho.estado.desc(), Trabalho.id)).all()  # falhas antes
-    return [f"VM: trabalho {t.id} ({_limpo(t.projeto, MAX_NOME)}) {'falhou' if t.estado == 'falhou' else 'entregue'}"
-            for t in trabalhos]
+    linhas = [f"VM: trabalho {t.id} ({_limpo(t.projeto, MAX_NOME)}) falhou" for t in trabalhos if t.estado == "falhou"]
+    if entregues := Counter(_limpo(t.projeto, MAX_NOME) for t in trabalhos if t.estado == "concluido"):
+        linhas.append("VM entregou: " + ", ".join(f"{n} em {projeto}" for projeto, n in entregues.most_common()))
+    return linhas
 
 
 def bloco_decisoes(bancos: Bancos, titular: str) -> list[str]:
@@ -115,9 +118,10 @@ def bloco_horas(bancos: Bancos, agora: datetime) -> list[str]:
             sem_medida.add(x.projeto)
         else:
             minutos[x.projeto] = minutos.get(x.projeto, 0) + max(0, x.ativo_min - antes.get(x.sessao, 0))
-    linhas = [f"Ontem em {_limpo(p, MAX_NOME)}: {f'{m / 60:.1f}'.replace('.', ',')} h"
+    partes = [f"{_limpo(p, MAX_NOME)} {f'{m / 60:.1f}'.replace('.', ',')} h"
               for p, m in sorted(minutos.items(), key=lambda par: (-par[1], par[0])) if m]
-    return linhas + [f"Ontem em {_limpo(p, MAX_NOME)}: sem medida" for p in sorted(sem_medida - minutos.keys())]
+    partes += [f"{_limpo(p, MAX_NOME)} sem medida" for p in sorted(sem_medida - minutos.keys())]
+    return ["Horas de ontem: " + ", ".join(partes)] if partes else []
 
 
 def proximas_acoes(secao: str) -> list[tuple[str, str]]:
@@ -150,7 +154,10 @@ def bloco_proximas(vault_path: str) -> list[str]:
     secao = None if texto is None else _secao_andamento(texto)
     if secao is None:
         raise LookupError("sem a seção de trabalho em andamento")
-    return [f"Próximo em {nome}: {acao}" if nome else f"Próximo: {acao}" for nome, acao in proximas_acoes(secao)]
+    por_assunto: dict[str, str] = {}
+    for nome, acao in proximas_acoes(secao):  # um por projeto: vale o primeiro, o mais novo da nota
+        por_assunto.setdefault(nome or acao, f"Próximo em {nome}: {acao}" if nome else f"Próximo: {acao}")
+    return list(por_assunto.values())
 
 
 # ---------------- Montagem ----------------

@@ -69,3 +69,11 @@ Um bloco por passo feito, do mais novo para o mais antigo.
 - **C5:** conferência manual ok às 14:52, com 3 trechos lidos pelo `ffprobe`; `camera-conferencia` já em `ALERTAS_BACKUPS`.
 - **C6:** os hooks do Mac apontam para esta pasta e já usam o resumo 3, sem reinstalar.
 - **Voltar:** imagens `assistente-*:antes-lote2` e `.env.antes-lote2`.
+
+## Lote 3 (2026-12-25, 15:15)
+
+- **C8:** trabalho 18, revisado; banco na 0014; `verificar.sh` tudo ok. Backup antes: 15:15.
+- **Mudado na revisão:** com o canal fora do ar, tenta de novo a cada 10 min até as 12:00 (antes, desistia em 2 min). O
+  contêiner de avisos recebe só `vault/00-inbox`, só leitura. Entregas e horas numa linha cada; uma próxima ação por projeto.
+- **Fora do repo:** `compose.fila.yml` ganhou `VAULT_PATH` e o volume (cópia `.antes-lote3`).
+- **Voltar:** imagens `assistente-*:antes-lote3`.

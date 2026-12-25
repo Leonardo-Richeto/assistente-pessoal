@@ -89,8 +89,8 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 | C5 | Câmera: proteger o HD e avisar falha | VM, lote 2 | Sonnet, médio | C1 | Feito e Verificado no i7 |
 | C6 | Tempo ativo e consumo de IA por projeto (0013) | VM, lote 2 | Opus, médio | B3 | Feito e Verificado no i7 |
 | C7 | Entrada do iPhone | — | — | — | Adiado |
-| C8 | Resumo da manhã no Telegram | VM, lote 3 | Sonnet, médio | A4, C1, C3, C6 | Na fila |
-| C9 | Metas e revisão da semana (0015) | VM, lote 4 | Opus, médio | A4, C6, C8 | Pendente |
+| C8 | Resumo da manhã no Telegram | VM, lote 3 | Sonnet, médio | A4, C1, C3, C6 | Feito no i7; 1º envio em 2026-12-26 06:30 |
+| C9 | Metas e revisão da semana (0015) | VM, lote 4 | Opus, médio | A4, C6, C8 | Na fila |
 
 ## Fase A: risco do disco (não roda na VM)
 
