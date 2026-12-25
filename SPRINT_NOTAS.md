@@ -2,47 +2,92 @@
 
 Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é público.
 
-## Estado em 2026-12-25, 15:47
+## Estado em 2026-12-25, 16:30
 
-- Todos os passos estão no ar no i7, com o banco na 0015. Falta medir o que depende de data (prompt abaixo).
-- O push está bloqueado no modo automático: fica para o Leonardo.
-- Os três arquivos `SPRINT*.md` só saem com o ok do Leonardo, depois das conferências.
+- Todos os passos estão no ar no i7, com o banco na 0015. O push está em dia e os testes do GitHub passaram.
+- Falta o fechamento, abaixo. O prompt da execução já rodado está no histórico do Git.
 
-## Prompt das conferências (2026-12-26 e 2026-12-27)
+## Plano do fechamento
+
+| Passo | O quê | Quando | Depende de |
+|---|---|---|---|
+| F0 | Corrigir os 9 erros da conferência do vault | já | — |
+| F1 | Conferir backups, resumo da manhã e tempo das sessões | 2026-12-26, depois das 07:15 | — |
+| F2 | Ligar os avisos dos outros backups | 2026-12-26 | F1 |
+| F3 | Medir o HD | 2026-12-27, depois das 14:00 | — |
+| F4 | Juntar a branch na `main` | 2026-12-27 | F1, F3 |
+| F5 | Atualizar a instância da Nathalia | 2026-12-27 | F4 |
+| F6 | Limpar as sobras | 2026-12-27 | F5 |
+| F7 | Fechar a sprint | 2026-12-27 | todos |
+
+### F0 · Vault, só pelo conector
+O relatório está no i7, em `/srv/assistente/logs/vault-lint/ultimo.md`. Corrija campo faltando, frontmatter quebrado e tag
+fora do registro (registre a tag, se ela fizer sentido). Para o nome repetido, confira os links antes de renomear.
+**Pronto:** o relatório da madrugada seguinte com 0 erros.
+
+### F1 · Conferências de 2026-12-26
+1. `/srv/assistente/resultados/`: `assistente.json`, `paperless.json` e `fotos.json` da madrugada, com resultado bom. Só o
+   backup agendado grava esses arquivos. Falhou: veja o `journalctl` do serviço e corrija antes de seguir.
+2. Tabela `notificacoes`: aviso do tipo `manha` como `enviada` às 06:30. Saiu: marque a 9.1 no `PLANO.md`.
+3. Tabela `sessoes`: sessões encerradas depois de 2026-12-25 14:51 com `ativo_min` preenchido. Vazio: veja os hooks em
+   `ferramentas/sessoes`. A sessão só chega depois de encerrada, pelo envio de hora em hora.
+4. Backup da instância da Nathalia feito às 03:26.
+
+### F2 · Avisos dos backups
+Copie o `.env` do i7. Ponha `ALERTAS_BACKUPS=cameras,camera-conferencia,assistente,paperless,fotos` e recrie `workers`.
+**Pronto:** nenhum alerta `backup_sem_resultado` aberto depois de 10 min.
+
+### F3 · HD
+Atributo 4 no `attrlog` do `smartd` (hora local). Referência: 32295 em 2026-12-25 às 14:39, com o ajuste desde as 13:42.
+Antes eram cerca de 500 por dia. **Pronto:** menos de 100 em 24 h, e o alerta `disco_partidas` resolvido sozinho.
+Se continuar alto, o ajuste não era a causa: registre e investigue, sem trocar disco nem horário.
+
+### F4 · `main`
+Confira a rodada do GitHub da branch. Faça o merge por avanço rápido e peça o push ao Leonardo.
+
+### F5 · Instância da Nathalia (hoje em `926fbf2`, banco 0008)
+Só banco, vault, arquivos e o uso comum. Sem fila, VM, avisos nem controle: o Compose já deixa tudo isso desligado.
+1. **Antes do código:** backup com `ASSISTENTE_HOME=/srv/assistente-nathalia`, cópia do `.env` e a imagem atual com a tag
+   `:antes-atualizacao`.
+2. **Antes do código:** acrescente ao `.env` dela as 10 variáveis novas, vazias: `HA_URL`, `HA_TOKEN`, `HA_ALEXA_PLAYER`,
+   `HA_ALEXA_AVISO`, `CASA_CONFIG`, `CONTROLE_URL`, `CONTROLE_TOKEN`, `CONTROLE_PROJETO_NATHALIA`, `FILA_TITULAR`, e
+   `FILA_ENFILEIRAR=false`. Sem elas, o `conferir_env` recusa e o backup dela para.
+3. O `atualizar.sh` pediria a senha do sudo, porque `deploy/vault` mudou. Não é preciso: a mudança é só da conferência do
+   vault do dono. Faça à mão, na pasta dela: `git pull --ff-only`, `docker compose build`, `up -d servidor tailscale`,
+   `verificar.sh`, e grave o commit em `.atualizado`. O Funnel pode levar 20 min para voltar: espere, não recrie de novo.
+4. **Pronto:** `verificar.sh` ok, banco na 0015, um backup avulso bom, nenhuma ferramenta de fila ou controle na lista e
+   as contagens de gastos, ponto e atividades iguais às de antes. Compare só os números; não leia o conteúdo dela.
+5. Falhou: volte o código e a imagem. As migrações só acrescentam, mas teste o código antigo antes de liberar.
+
+### F6 · Limpeza (aprovada em 2026-12-25)
+- **i7:** `.env.antes-*`, `.env.bak-*`, `fila.env.antes-*` e `compose.fila.yml.antes-*`; imagens `assistente-*:antes-*`, menos
+  `antes-lote4`; `fila-integrador:1`.
+- **VM:** contêineres parados `tarefa-att-*`. Veja antes o que há dentro. Algo inesperado: pergunte.
+- Não toque em volumes, backups, gravações nem no que não está nesta lista.
+
+### F7 · Fechamento
+Atualize `PLANO.md`, `docs/analise-da-estrutura.md` e o vault. Peça o ok para apagar os três `SPRINT*.md`.
+
+### Do Leonardo, sem travar o plano
+- Guardar a chave dos backups no app Senhas: `pbcopy < ~/identidade-assistente.txt`. Lembre no fim de cada sessão.
+- Colar o texto novo no Projeto do Claude: `pbcopy < docs/projeto-assistente.txt`.
+
+### Depois do fechamento (precisa do ok do Leonardo)
+Recomendação: nada novo na fila até 2027-01-31. Nessa data, medir quantos resumos e avisos levaram a uma ação.
+Candidatos: P11.3 (projetos do PC do trabalho), arquivar `revisao_fila.py` e `metricas_fila.py`, metas e segunda cópia.
+
+## Prompt da próxima sessão
 
 ```text
-Feche a sprint do assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md.
-Objetivo: conferir o que dependia de data. O acesso ao i7 é por SSH.
-1. Em 2026-12-26: confira em /srv/assistente/resultados os JSON dos backups da madrugada (assistente, paperless, fotos).
-   Se estiverem bons, acrescente os três nomes em ALERTAS_BACKUPS no .env do i7 (copie o .env antes) e recrie workers.
-2. Em 2026-12-26: confira na tabela notificacoes se o aviso do tipo manha saiu às 06:30. Se saiu, marque a 9.1 no PLANO.md.
-3. Em 2026-12-27: leia no CSV do smartd as partidas do HD (atributo 4). Eram 32295 em 2026-12-25 às 14:39; antes, cerca
-   de 500 por dia. O alerta disco_partidas deve se resolver sozinho.
-4. Confira se as sessões novas chegam com ativo_min preenchido.
-5. Com os itens 1 a 4 bons (Leonardo aprovou em 2026-12-25): atualize a instância da Nathalia até o commit atual, com
-   backup antes. Só banco, vault, arquivos e o uso comum: sem fila, VM, avisos ou controle. Faça o merge na main.
-6. Limpeza aprovada: no i7, as cópias .env.antes-* e .env.bak-* e as imagens assistente-*:antes-* (menos a do último
-   lote) e fila-integrador:1; na VM, os contêineres parados tarefa-att-*. Antes de apagar contêiner ou volume, veja o
-   que há dentro; se houver algo fora do esperado, pergunte.
-Pronto: tabela do SPRINT.md, PLANO.md e vault atualizados. Depois peça o ok para apagar os SPRINT*.md.
-Restrições: sem push pelo Claude; não mude horários; fora do item 6, nada apagado sem o ok. Modelo: Sonnet, effort médio.
+Feche a sprint do assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md e SPRINT_NOTAS.md e siga o
+"Plano do fechamento", de F0 a F7. Veja a data de hoje e faça todos os passos já liberados por ela. Se faltar
+data para um passo, registre e diga quando voltar.
+Está aprovado: F0 a F6, com deploy no i7, atualização da instância da Nathalia, merge na main e a limpeza listada.
+Acesso ao i7: ssh -i ~/.ssh/i7_claude -o BatchMode=yes leonardo@i7.
+Restrições: o push é meu; não mude horários; fora da F6, nada apagado sem o meu ok; faça backup antes de cada
+migração; reinicie o servidor sempre junto com o tailscale; vault só pelo conector; nenhum segredo no chat ou no
+repositório, que é público. Corrija sozinho o que for simples e traga as perguntas só no final.
+Ao terminar, atualize SPRINT_NOTAS.md, SPRINT_HISTORICO.md e o vault, e lembre a chave dos backups.
 ```
 
-## Prompt da execução (já rodado em 2026-12-25)
-
-```text
-Execute a sprint do assistente-pessoal, na branch sprint-disco-e-dados. Leia AGENTS.md, SPRINT.md e SPRINT_NOTAS.md.
-Eu autorizo tudo o que está no plano: commits, push, merge na main, deploy no i7 e na VM, pedidos na fila, mensagens ao
-meu Telegram e uma revisão independente do B1. As decisões já foram respondidas: não pergunte de novo.
-Ordem: A1, A2 e B1; depois A4, B2 e B3; depois os lotes 1 a 4 da fase C pela fila, na VM. O A3 entra quando eu puder
-usar a chave do age. Se um passo travar, registre e siga com os independentes.
-Não mude os horários: a cópia da câmera continua de hora em hora e os backups como estão.
-Faça backup antes de cada migração. Depois de cada deploy, rode scripts/verificar.sh; se falhar, volte à versão anterior
-e registre. Reinicie o servidor sempre junto com o tailscale.
-Junte os comandos que precisam da minha senha de sudo num só pedido, prontos para colar.
-Fora: gastos, apagar backup ou gravação além da retenção atual, formatar ou trocar disco, agente WhatsApp (só o trabalho
-de ensaio do B3), Alexa, fotos da Nathalia e entrada do iPhone. Nenhum segredo ou dado pessoal no repositório, que é
-público. Ao terminar cada passo, atualize a tabela do SPRINT.md, o SPRINT_HISTORICO.md, estas notas e o vault.
-```
-
-Modelo da sessão: Opus, effort alto.
+Modelo da sessão: Opus, effort médio.
