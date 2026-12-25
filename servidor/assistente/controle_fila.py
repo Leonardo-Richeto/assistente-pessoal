@@ -22,7 +22,7 @@ from sqlalchemy import select
 from .db import Bancos
 from .fila_mcp import RecusaFila, conta_da_sessao
 from .modelos import PROJETO_FILA
-from .modelos import Trabalho, TrabalhoDecisao, TrabalhoPausa
+from .modelos import Trabalho, TrabalhoDecisao
 from .trabalhos import ErroFila, Fila
 
 REVERSIVEL = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)

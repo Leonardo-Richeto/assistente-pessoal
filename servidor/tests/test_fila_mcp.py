@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from assistente import registro
 from assistente.config import Config
 from assistente.db import Bancos
-from assistente.fila_mcp import LEITURAS_FILA, PROJETO
+from assistente.fila_mcp import LEITURAS_FILA
+from assistente.modelos import PROJETO_FILA as PROJETO
 from assistente.modelos import Auditoria, Base, Chamada
 from assistente.servidor import criar_app
 from assistente.trabalhos import Fila
