@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from fastmcp import FastMCP
 from fastmcp.server import create_proxy
 
+from .alertas import LEITURAS_ALERTAS
 from .alexa import ESCRITAS_ALEXA, ClienteHomeAssistant, criar_servidor_alexa
 from .auth import GitHubRestrito, GoogleRestrito
 from .banco import ESCRITAS_BANCO, LEITURAS_BANCO, criar_servidor_banco
@@ -210,7 +211,7 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # Vê toda chamada, inclusive das peças e das negadas. Falha fechado: fora das leituras
     # conhecidas e das escritas do banco (que já se auditam), grava `escrever` antes da chamada.
     # Também grava cada chamada (inclusive leitura) em `chamadas`, com a origem (Passo 8b3).
-    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA,
+    app.add_middleware(RegistroChamadas(bancos, leituras=LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA | LEITURAS_ALERTAS,
                                       auditadas=ESCRITAS_BANCO | ESCRITAS_REDE | ESCRITAS_ALEXA | ESCRITAS_I7 | ESCRITAS_FILA, do_vault=LEITURAS_VAULT | ESCRITAS_VAULT))
     if titular:
         registrar_consultas(app, bancos, titular, cfg.fila_projetos)
@@ -227,7 +228,7 @@ def criar_app(cfg: Config | None = None) -> FastMCP:
     # Barreira de segredo (Ficha 5, regra 5): falha fechado, vigia tudo que não está nas leituras conhecidas (escritas
     # do banco, as nossas do vault, as do mcpvault e qualquer nome novo). Paperless (`paperless_*`) fica de fora (a
     # regra fala de vault e banco; documento tem número de conta e upload é binário).
-    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA))
+    app.add_middleware(BarreiraSegredo(LEITURAS_PECAS | LEITURAS_BANCO | LEITURAS_VAULT | LEITURAS_REDE | LEITURAS_I7 | LEITURAS_FILA | LEITURAS_ALERTAS))
     # vault_write_note sem mode append/prepend é recusada antes da peça.
     app.add_middleware(TravaEscritaVault())
     # Mais por dentro ainda: antes de uma escrita do mcpvault, foto da nota se o dono a mudou sem commit (sem a

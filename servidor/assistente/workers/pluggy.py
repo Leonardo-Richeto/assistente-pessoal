@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Annotated, Iterator
+from typing import Annotated, Callable, Iterator
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -27,6 +27,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import select
 
+from ..alertas import conferir_itens
 from ..db import Bancos
 from ..modelos import Auditoria, Gasto, Sincronizacao
 from ..segredos import achar_segredo
@@ -415,11 +416,14 @@ class Resultado:
 
 
 def ler(cliente: ClientePluggy, item_ids: list[str], desde: date, ate: date, banco: str,
-        tz: ZoneInfo) -> tuple[list[GastoNovo], Counter]:
+        tz: ZoneInfo, ao_ler_itens: Callable[[list[dict]], None] | None = None) -> tuple[list[GastoNovo], Counter]:
     gastos: list[GastoNovo] = []
     fora: Counter = Counter()
-    for item_id in item_ids:
-        item = cliente.item(item_id)
+    # Todos os itens antes das contas: os alertas de conexão (Ficha 25) só valem com a lista inteira lida.
+    itens = [(item_id, cliente.item(item_id)) for item_id in item_ids]
+    if ao_ler_itens:
+        ao_ler_itens([item for _, item in itens])
+    for item_id, item in itens:
         if item.get("status") == "LOGIN_ERROR":
             raise ErroPluggy("a conexão do banco caiu (LOGIN_ERROR): renove no Meu Pluggy")
         for conta in cliente.contas(item_id):
@@ -668,7 +672,8 @@ def sincronizar(bancos: Bancos, cliente: ClientePluggy, cfg: ConfigPluggy, agora
             if ultima.tzinfo is None:  # o SQLite (testes) devolve sem fuso o que gravou em UTC
                 ultima = ultima.replace(tzinfo=timezone.utc)
             desde = min(hoje - timedelta(days=DIAS_RELEITURA), ultima.astimezone(tz).date() - timedelta(days=1))
-        gastos, fora = ler(cliente, cfg.pluggy_item_ids, desde, hoje, cfg.pluggy_nome_banco, tz)
+        gastos, fora = ler(cliente, cfg.pluggy_item_ids, desde, hoje, cfg.pluggy_nome_banco, tz,
+                           ao_ler_itens=lambda itens: conferir_itens(bancos, itens, inicio))
         novos, ja = gravar(bancos, gastos, primeira)
         desfeitas = desfazer_previstas_vencidas(bancos, hoje)
         pendentes_desfeitos = desfazer_pendentes_vencidos(bancos, hoje)

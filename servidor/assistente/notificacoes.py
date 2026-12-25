@@ -15,6 +15,8 @@
 - Entrega "pelo menos uma vez": se o processo cair depois do 2xx e antes do commit, a linha volta e sai de novo com
   a mesma chave. A linha fica travada durante o envio (prazo de 10 s); outros despachantes pulam para a seguinte.
   Auditoria em `gerar`, `enviar` e `falhou` (adiamentos ficam só em `tentativas`/`ultimo_erro`).
+- Alertas da casa (Ficha 25, alertas.py): um aviso ao abrir e um ao resolver. Resolvido antes de o primeiro sair, vai
+  um só aviso com os dois momentos. O aviso de alerta que esgotou as tentativas volta à fila depois de 1 h.
 - Envio externo desligado até o titular escolher o canal (Ficha 24): sem NOTIFICACOES_CANAL, `vigiar` não sobe.
 """
 
@@ -30,18 +32,20 @@ from typing import Protocol
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, cast, exists, func, literal, select
+from sqlalchemy import String, and_, cast, exists, func, literal, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
+from . import alertas
 from .db import Bancos
-from .modelos import Auditoria, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
+from .modelos import Alerta, Auditoria, Notificacao, Trabalho, TrabalhoAviso, TrabalhoDecisao
 
 log = logging.getLogger("assistente.notificacoes")
 
 TENTATIVAS_MAX = 5
 ESPERAS_S = (5, 15, 30, 60)
 INTERVALO_S = 10
+ESPERA_ALERTA = timedelta(hours=1)  # aviso de alerta que esgotou as tentativas volta à fila depois disto
 RESUMO_HORA = 20  # resumo do dia às 20 h (America/Sao_Paulo), uma vez por dia
 FUSO = ZoneInfo("America/Sao_Paulo")
 FERRAMENTA = "caixa_de_saida"
@@ -164,6 +168,14 @@ def montar(n: Notificacao) -> tuple[str, str]:
     return f"Resumo da fila em {c.get('data')}", f"Hoje: {partes}."
 
 
+def _inserir(s: Session, linhas: list[dict]) -> list[int]:
+    """Grava as notificações que ainda não existem (pela chave) e devolve os ids das novas."""
+    inserir = postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert
+    comando = inserir(Notificacao.__table__).values(linhas).on_conflict_do_nothing(
+        index_elements=["chave"]).returning(Notificacao.__table__.c.id)
+    return list(s.execute(comando).scalars())
+
+
 class CaixaDeSaida:
     def __init__(self, bancos: Bancos, titular: str, agora: Callable[[], datetime] | None = None,
                  fuso: ZoneInfo = FUSO, resumo_hora: int = RESUMO_HORA):
@@ -176,13 +188,11 @@ class CaixaDeSaida:
         """Aplica as regras numa transação. Devolve quantas notificações novas entraram (repetidas não contam)."""
         agora = self._agora()
         with self.bancos.escrita.begin() as s:
+            self._reenfileirar_alertas(s, agora)
             linhas = list(self._regras(s, agora))
             if not linhas:
                 return 0
-            inserir = postgresql.insert if s.get_bind().dialect.name == "postgresql" else sqlite.insert
-            comando = inserir(Notificacao.__table__).values(linhas).on_conflict_do_nothing(
-                index_elements=["chave"]).returning(Notificacao.__table__.c.id)
-            novas = s.execute(comando).scalars().all()
+            novas = _inserir(s, linhas)
             for nid in novas:
                 s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=nid, acao="gerar",
                                 dados={}, autor=AUTOR))
@@ -190,9 +200,9 @@ class CaixaDeSaida:
 
     def _regras(self, s: Session, agora: datetime):
         base = dict(titular=self.titular, estado="pendente", tentativas=0, proxima_em=agora, criado_em=agora)
-        def sem_linha(prefixo: str, coluna):
+        def sem_linha(prefixo: str, coluna, sufixo: str = ""):
             # Só o que ainda não virou notificação: o custo não cresce com o histórico.
-            return ~exists().where(Notificacao.chave == literal(prefixo) + cast(coluna, String))
+            return ~exists().where(Notificacao.chave == literal(prefixo) + cast(coluna, String) + literal(sufixo))
         avisos = select(TrabalhoAviso).where(TrabalhoAviso.titular == self.titular,
                                              sem_linha("aviso:", TrabalhoAviso.id))
         for a in s.scalars(avisos):
@@ -208,11 +218,48 @@ class CaixaDeSaida:
         for t in s.scalars(select(Trabalho).where(Trabalho.titular == self.titular, Trabalho.estado == "incerto")):
             yield {**base, "chave": f"incerto:{t.id}:{t.geracao}", "tipo": "incerto", "trabalho_id": t.id,
                    "conteudo": {"geracao": t.geracao}}
+        for a in s.scalars(select(Alerta).where(Alerta.resolvido_em.is_(None),
+                                                sem_linha("alerta:", Alerta.id, ":aberto")).order_by(Alerta.id)):
+            yield self._linha_do_alerta(base, a, "aberto")
+        # Com o aviso de abertura ainda por sair, ele mesmo conta que o alerta já se resolveu (_enviar_uma).
+        abertura_na_fila = exists().where(self._e_do_alerta("aberto"), Notificacao.estado == "pendente")
+        for a in s.scalars(select(Alerta).where(Alerta.resolvido_em.is_not(None), ~abertura_na_fila,
+                                                sem_linha("alerta:", Alerta.id, ":resolvido")).order_by(Alerta.id)):
+            yield self._linha_do_alerta(base, a, "resolvido")
         local = agora.astimezone(self.fuso)
         if local.hour >= self.resumo_hora:
             # titular tem até 80 caracteres: a chave inteira cabe nos 120 da coluna, sem cortar (sem colisão)
             yield {**base, "chave": f"resumo:{self.titular}:{local.date().isoformat()}", "tipo": "resumo",
                    "trabalho_id": None, "conteudo": self._resumo(s, local)}
+
+    @staticmethod
+    def _e_do_alerta(momento: str):
+        return Notificacao.chave == literal("alerta:") + cast(Alerta.id, String) + literal(f":{momento}")
+
+    @staticmethod
+    def _linha_do_alerta(base: dict, a: Alerta, momento: str) -> dict:
+        return {**base, "chave": f"alerta:{a.id}:{momento}", "tipo": "alerta", "trabalho_id": None,
+                "conteudo": {"alerta_id": a.id, "momento": momento}}
+
+    def _reenfileirar_alertas(self, s: Session, agora: datetime) -> None:
+        """Canal fora do ar não perde o alerta: o aviso que esgotou as tentativas volta depois de 1 h (`proxima_em`,
+        gravado na falha). O de abertura só volta com o alerta aberto; depois, o de resolução conta os dois momentos."""
+        volta = exists().where(or_(and_(self._e_do_alerta("aberto"), Alerta.resolvido_em.is_(None)),
+                                   self._e_do_alerta("resolvido")))
+        for n in s.scalars(select(Notificacao).where(
+                Notificacao.titular == self.titular, Notificacao.tipo == "alerta", Notificacao.estado == "falhou",
+                Notificacao.proxima_em <= agora, volta).with_for_update(skip_locked=True)):
+            n.estado = "pendente"
+            s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="reenfileirar",
+                            dados={"tentativas": n.tentativas}, autor=AUTOR))
+
+    def _montar_alerta(self, s: Session, n: Notificacao) -> tuple[str, str, bool]:
+        """Título, texto e se este aviso de abertura já conta que o alerta se resolveu."""
+        a = s.get_one(Alerta, n.conteudo["alerta_id"])
+        if n.conteudo["momento"] == "aberto":
+            return *alertas.montar(a), a.resolvido_em is not None
+        abertura = s.scalar(select(Notificacao.estado).where(Notificacao.chave == f"alerta:{a.id}:aberto"))
+        return *alertas.montar(a, avisado=abertura == "enviada"), False
 
     def _resumo(self, s: Session, local: datetime) -> dict:
         inicio = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -251,22 +298,34 @@ class CaixaDeSaida:
                 .limit(1).with_for_update(skip_locked=True)).first()
             if n is None:
                 return None
-            titulo, texto = montar(n)
+            resolvido_junto = False
+            if n.tipo == "alerta":
+                titulo, texto, resolvido_junto = self._montar_alerta(s, n)
+            else:
+                titulo, texto = montar(n)
             n.tentativas += 1
             try:
                 canal.enviar(n.chave, titulo, texto)
             except Exception as erro:  # noqa: BLE001 - qualquer falha do canal só adia; nunca derruba o laço
                 n.ultimo_erro = (str(erro) if isinstance(erro, ErroEnvio) else type(erro).__name__)[:120]
-                if n.tentativas >= TENTATIVAS_MAX:
+                # Aviso de alerta que voltou à fila ganha outra série de tentativas; o total em `tentativas` não desce.
+                na_serie = (n.tentativas - 1) % TENTATIVAS_MAX + 1
+                if na_serie == TENTATIVAS_MAX:
                     n.estado = "falhou"
+                    if n.tipo == "alerta":
+                        n.proxima_em = agora + ESPERA_ALERTA
                     s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="falhou",
                                     dados={"tentativas": n.tentativas, "erro": n.ultimo_erro}, autor=AUTOR))
                     return "falharam"
-                n.proxima_em = agora + timedelta(seconds=ESPERAS_S[min(n.tentativas, len(ESPERAS_S)) - 1])
+                n.proxima_em = agora + timedelta(seconds=ESPERAS_S[na_serie - 1])
                 return "adiadas"
             n.estado, n.enviada_em, n.ultimo_erro = "enviada", agora, None
             s.add(Auditoria(ferramenta=FERRAMENTA, tabela="notificacoes", registro_id=n.id, acao="enviar",
                             dados={"tentativas": n.tentativas}, autor=AUTOR))
+            if resolvido_junto:  # o dono já soube dos dois momentos: a linha `resolvido` nasce enviada
+                _inserir(s, [dict(titular=self.titular, chave=f"alerta:{n.conteudo['alerta_id']}:resolvido",
+                                  tipo="alerta", conteudo={**n.conteudo, "momento": "resolvido"}, estado="enviada",
+                                  tentativas=0, criado_em=agora, proxima_em=agora, enviada_em=agora)])
             return "enviadas"
 
     def ciclo(self, canal: Canal) -> dict:

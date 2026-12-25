@@ -12,7 +12,8 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import registro
+from . import alertas, registro
+from .alertas import LEITURAS_ALERTAS
 from .config import Config
 from .db import Bancos
 from .modelos import PROJETO_FILA
@@ -23,7 +24,8 @@ LEITURAS_FILA = {"consultar_fila", "consultar_entrega", "consultar_eventos", "co
 # Controles do titular (controle_fila.py), desligados por padrão (FILA_CONTROLAR).
 CONTROLES_FILA = {"pausar_trabalho", "retomar_trabalho", "cancelar_trabalho", "responder_pendencia"}
 ESCRITAS_FILA = {"enfileirar_plano"} | CONTROLES_FILA
-FERRAMENTAS_FILA = LEITURAS_FILA | ESCRITAS_FILA
+# Só o titular vê e chama. consultar_alertas (Ficha 25) segue o mesmo acesso.
+FERRAMENTAS_FILA = LEITURAS_FILA | LEITURAS_ALERTAS | ESCRITAS_FILA
 LEITURA = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 Id = Annotated[int, Field(ge=1, le=2147483647, strict=True, description="ID do trabalho na fila.")]
 Cursor = Annotated[int, Field(ge=0, le=2147483647, strict=True, description="Cursor da página anterior ou zero.")]
@@ -71,8 +73,8 @@ class AcessoFila(Middleware):
 
     def _auditar(self, nome, autor, resultado, motivo):
         with self.bancos.escrita.begin() as s:
-            linha = Auditoria(ferramenta=nome, tabela="trabalhos", autor=autor or registro.ANONIMO,
-                              acao=resultado, dados={"motivo": motivo, "projetos": list(self.projetos)})
+            linha = Auditoria(ferramenta=nome, tabela="alertas" if nome in LEITURAS_ALERTAS else "trabalhos",
+                              autor=autor or registro.ANONIMO, acao=resultado, dados={"motivo": motivo, "projetos": list(self.projetos)})
             s.add(linha)
             s.flush()
             return linha.id
@@ -200,3 +202,13 @@ def registrar_consultas(app: FastMCP, bancos: Bancos, titular: str, projetos=(PR
                              "plano_versao_id": p.plano_versao_id, "criado_em": _iso(p.criado_em),
                              "texto_de_fora": {"pergunta": p.pergunta, "opcoes": p.opcoes}}
                             for p in s.scalars(q)], limite, "decisao_id")
+
+    @app.tool(annotations=LEITURA)
+    def consultar_alertas(
+        abertos: Annotated[bool, Field(description="Verdadeiro: só os abertos. Falso: também os já resolvidos.")] = True,
+        dias: Annotated[int, Field(ge=1, le=365, strict=True,
+                                   description="Com abertos falso: resolvidos nos últimos N dias.")] = 30,
+    ) -> dict:
+        """Alertas da casa (backup atrasado, Pluggy com erro): o que está errado, desde quando e quando se resolveu."""
+        escopo()
+        return alertas.listar(bancos, abertos, dias)

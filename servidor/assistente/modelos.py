@@ -163,6 +163,7 @@ class Auditoria(Base):
     # Fila de trabalhos (ferramenta `fila_trabalhos`, P3): planos_versoes | trabalhos | trabalho_eventos |
     # trabalho_decisoes. Ações: aprovar_plano, solicitar, reservar, renovar, incerto, reconciliar, evento,
     # pedir_decisao, decidir, concluir, falhar, cancelar e negado (decisão recusada).
+    # Alertas da casa (ferramenta `alertas`, Ficha 25): alertas. Ações: abrir e resolver.
     # Peças: vault | paperless. Outro nome: ferramenta.
     tabela: Mapped[str] = mapped_column(String(60))
     # Banco: id do gasto, ponto, atividade ou marca. Linha ok | erro | cancelado | negado depois de uma
@@ -505,10 +506,11 @@ ESTADOS_PASSAGEM = ("aberta", "aceita", "cancelada")
 ESTADOS_PAUSA = ("pedida", "aplicada", "encerrada")
 DESFECHOS_PAUSA = ("retomada", "cancelada")
 DIRECOES_ARTEFATO = ("ida", "volta")
-TIPOS_NOTIFICACAO = ("entrega", "falha", "pendencia", "incerto", "resumo")
+TIPOS_NOTIFICACAO = ("entrega", "falha", "pendencia", "incerto", "resumo", "alerta")
 ESTADOS_NOTIFICACAO = ("pendente", "enviada", "falhou")
 ORIGENS_METRICA = ("sintetica", "medida")
 GRUPOS_METRICA = ("linha_de_base", "piloto")
+GRAVIDADES_ALERTA = ("aviso", "critico")
 
 
 class TrabalhoPassagem(Base):
@@ -624,6 +626,33 @@ class Notificacao(Base):
     proxima_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     enviada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ultimo_erro: Mapped[str | None] = mapped_column(String(120))
+
+
+class Alerta(Base):
+    """Um problema da casa (Ficha 25): aberto até a checagem não o ver mais. Reabrir cria linha nova (migração 0012).
+
+    A escrita só atualiza `visto_em`, `resolvido_em` e `dados`; nada é apagado. O texto vem do `tipo` (alertas.py).
+    """
+
+    __tablename__ = "alertas"
+    __table_args__ = (
+        CheckConstraint(_em("gravidade", GRAVIDADES_ALERTA), name="ck_alertas_gravidade"),
+        # Um alerta aberto por problema.
+        Index("ix_alertas_chave_aberta", "chave", unique=True,
+              postgresql_where=text("resolvido_em IS NULL"), sqlite_where=text("resolvido_em IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # backup | pluggy | pluggy-item
+    origem: Mapped[str] = mapped_column(String(30))
+    chave: Mapped[str] = mapped_column(String(120))
+    gravidade: Mapped[str] = mapped_column(String(10))
+    tipo: Mapped[str] = mapped_column(String(40))
+    # Só números, datas e nomes de uma lista conhecida (alertas.CAMPOS).
+    dados: Mapped[dict] = mapped_column(JSON)
+    aberto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    visto_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resolvido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MetricaEntrega(Base):
