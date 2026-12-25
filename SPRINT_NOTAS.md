@@ -2,7 +2,7 @@
 
 Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é público.
 
-## Estado em 2026-12-25, 16:00
+## Estado em 2026-12-25, 15:47
 
 - Todos os passos estão no ar no i7, com o banco na 0015. Falta medir o que depende de data (prompt abaixo).
 - O push está bloqueado no modo automático: fica para o Leonardo.
