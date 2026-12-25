@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import saude_consulta
+from . import recorrentes, saude_consulta
 from .db import Bancos
 from .fila_mcp import FERRAMENTAS_FILA, conta_da_sessao
 from .modelos import AUDITORIA_FILA, Atividade, Auditoria, Chamada, Gasto, NotaDesatualizada, Ponto, Sessao
@@ -102,7 +102,7 @@ NotaVault = Annotated[str | None, Field(
 LEITURAS_BANCO = {"consultar_gastos", "listar_categorias_gasto", "gastos_a_conferir", "conciliar_gastos",
                   "consultar_ponto", "consultar_atividades", "consultar_auditoria", "consultar_chamadas",
                   "consultar_desatualizadas", "consultar_sessoes", "consultar_saude", "resumo_saude",
-                  "resumo_periodo"}
+                  "resumo_periodo", "gastos_recorrentes", "previsao_do_mes"}
 ESCRITAS_BANCO = {"registrar_gasto", "conferir_gastos", "registrar_ponto", "registrar_atividade", "desfazer_registro",
                   "vincular_nota", "marcar_desatualizada"}
 DIAS_PARECIDO = 3  # gasto manual x gasto do banco: mesmo valor, até 3 dias de diferença (Ficha 10, regra 14)
@@ -391,6 +391,37 @@ def criar_servidor_banco(bancos: Bancos, tz: ZoneInfo, nome: str = "Leonardo", *
                 if b.valor == m.valor and abs((b.data - m.data).days) <= DIAS_PARECIDO:
                     pares.append({"manual": _gasto(m), "banco": _gasto(b)})
         return pares
+
+    def _gastos_em_vigor(desde: date) -> list[Gasto]:
+        with bancos.leitura() as s:
+            return list(s.scalars(select(Gasto).where(Gasto.desfeito.is_(False), Gasto.data >= desde)
+                                  .order_by(Gasto.data, Gasto.id)))
+
+    @mcp.tool(annotations=LEITURA)
+    def gastos_recorrentes(
+        meses: Annotated[int, Field(ge=3, le=24, description="Meses olhados para as cobranças mensais.")] = 6,
+    ) -> dict:
+        """Assinaturas e contas que se repetem, com aumento de preço, cobrança nova, a que parou, a próxima data esperada e a base do cálculo. Não é aviso de vencimento."""
+        hoje = _agora().date()
+        base = recorrentes.base_dos_recorrentes(hoje, meses)
+        gastos = _gastos_em_vigor(date.fromisoformat(base["anual_desde"]))
+        return {"recorrentes": recorrentes.recorrentes(gastos, hoje, meses), "base": base}
+
+    @mcp.tool(annotations=LEITURA)
+    def previsao_do_mes(
+        mes: Annotated[str | None, Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$",
+                                         description="AAAA-MM, o mês atual ou um futuro. Padrão: o atual.")] = None,
+    ) -> dict:
+        """Previsão de quanto o mês vai fechar: gasto até hoje, recorrentes e parcelas que faltam e o ritmo do resto, cada parte com a base do cálculo."""
+        hoje = _agora().date()
+        atual = hoje.replace(day=1)
+        inicio = date.fromisoformat(f"{mes}-01") if mes else atual
+        if inicio < atual:
+            raise ToolError("Esse mês já fechou: use consultar_gastos. A previsão é do mês atual ou de um futuro.")
+        if inicio.year > hoje.year + 1:
+            raise ToolError("Mês distante demais para prever: vá até o fim do ano que vem.")
+        # date.min: os meses de dado contam o histórico inteiro.
+        return recorrentes.previsao(_gastos_em_vigor(date.min), hoje, inicio)
 
     # ---------------- Ponto ----------------
 
