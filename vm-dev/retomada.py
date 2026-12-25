@@ -225,6 +225,7 @@ def comando(d, m, texto, retomar):
             f"Bash(docker compose -p {projeto} --profile test run --rm --build tests)",
             f"Bash(docker compose -p {projeto} --profile test run --rm --build tests pytest *)",
             f"Bash(docker compose -p {projeto} --profile test rm -sf db-test redis-test)",
+            f"Bash(docker compose -p {projeto} --profile test rm -sf db-test)",
             "--disallowedTools", "Read(~/agente-whatsapp/**)", "Edit(~/agente-whatsapp/**)", "Agent", "WebFetch", "WebSearch", "Read(./.env*)",
             "Edit(./.env*)", "Read(./secrets/**)", "Edit(./secrets/**)", "Read(./sessions/**)",
             "Edit(./sessions/**)", "Read(~/.claude-token)", "Edit(~/.claude-token)", "Read(~/.claude/**)", "Edit(~/.claude/**)", "Read(~/.ssh/**)", "Edit(~/.ssh/**)",

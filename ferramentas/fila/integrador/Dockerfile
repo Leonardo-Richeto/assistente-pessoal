@@ -1,7 +1,7 @@
 # Integrador da fila no i7: pega o trabalho, empacota a base, passa à VM, recebe a volta, roda o aceite e conclui.
 # Um ambiente por projeto: o do agente é o Python da imagem; o do assistente fica em /opt/assistente (Python 3.12).
-FROM python:3.12-slim AS assistente
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS assistente
+COPY --from=ghcr.io/astral-sh/uv:0.9@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 /uv /usr/local/bin/uv
 WORKDIR /opt/assistente
 COPY assistente/pyproject.toml assistente/uv.lock ./
 ENV UV_PYTHON_INSTALL_DIR=/opt/assistente/python UV_LINK_MODE=copy

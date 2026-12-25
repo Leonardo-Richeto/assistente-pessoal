@@ -29,7 +29,7 @@ from typing import Callable, Dict, Optional, Tuple
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import unidade as u  # noqa: E402
-from canal import Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: E402
+from canal import AmbienteIndisponivel, Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: E402
 
 PERMITIDAS = frozenset({"ler_repositorio", "escrever_repositorio", "executar_testes"})
 Fonte = Callable[[str], Tuple[bytes, u.Arquivos, u.Omitidos]]  # base_git → (commit, arquivos, omitidos)
@@ -80,22 +80,25 @@ class ClienteMac:
         for reserva in vigentes:
             try:
                 feito = self._tratar(reserva)
-            except (u.UnidadeInvalida, ErroCanal) as e:  # um projeto com problema não segura o outro
+            except Exception as e:  # um projeto com problema não segura o outro
+                if isinstance(e, ErroTransporte) and not isinstance(e, AmbienteIndisponivel):
+                    raise  # a porta está fora: vale para todos
+                print(f"trabalho {reserva['trabalho_id']}: {getattr(e, 'codigo', None) or type(e).__name__}",
+                      file=sys.stderr, flush=True)
                 erro = erro or e
                 continue
             if feito not in PARADO:
                 return feito
             parado = parado or feito
         ocupados = {r["projeto"] for r in vigentes}
-        # Sem reserva: qualquer projeto da porta. Com reserva parada: só os projetos livres, um por vez.
-        filtros = [{"projeto": p} for p in (self.projeto, *self.outros) if p not in ocupados] if vigentes else [{}]
-        for filtro in filtros:
+        # Só os projetos configurados aqui e livres, um por vez: reservar um desconhecido deixaria a reserva presa.
+        for projeto in (p for p in (self.projeto, *self.outros) if p not in ocupados):
             try:
-                reserva = self.canal.chamar("reservar", **filtro)  # reservar não se repete às cegas
+                reserva = self.canal.chamar("reservar", projeto=projeto)  # reservar não se repete às cegas
             except ErroTransporte:
                 return "reserva_incerta"  # o próximo passo descobre por `minhas_reservas`
             except ErroCanal as e:
-                if filtro and e.codigo == "projeto_fora":  # configurado aqui, ainda fora de FILA_PROJETOS
+                if e.codigo == "projeto_fora":  # configurado aqui, ainda fora de FILA_PROJETOS
                     continue
                 raise
             if reserva:
@@ -111,14 +114,18 @@ class ClienteMac:
         return (self.fonte, self.teste) if nome == self.projeto else self.outros[nome]
 
     def _tratar(self, reserva: dict) -> str:
-        self._conferir(reserva)
         tid, g = reserva["trabalho_id"], reserva["geracao"]
         try:
             if reserva.get("estado") == "incerto":
                 raise ErroCanal("contato_incerto", "reserva sem contato")
             if self._pausado(tid, g):
                 return "pausado"
-            return self._receber(reserva) if reserva.get("passagem") else self._enviar(reserva)
+            try:
+                self._conferir(reserva)
+                return self._receber(reserva) if reserva.get("passagem") else self._enviar(reserva)
+            except u.UnidadeInvalida as erro:  # não melhora sozinho: registra em vez de prender a reserva
+                self._chamar("falhar", trabalho_id=tid, geracao=g, motivo=f"Conferência do integrador: {erro}"[:300])
+                return "recusado"
         except ErroCanal as erro:
             if erro.codigo != "contato_incerto":
                 raise
@@ -170,7 +177,10 @@ class ClienteMac:
         tid, g = reserva["trabalho_id"], reserva["geracao"]
         e = self._estado(tid)
         if not e or e.get("geracao") != g:
-            commit, arquivos, omitidos = self._do_projeto(reserva["projeto"])[0](reserva["base_git"])
+            try:
+                commit, arquivos, omitidos = self._do_projeto(reserva["projeto"])[0](reserva["base_git"])
+            except (OSError, subprocess.SubprocessError) as erro:
+                raise u.UnidadeInvalida(f"não li a base Git do plano ({type(erro).__name__}); atualize a base do projeto")
             bruto, sha = u.criar_ida(trabalho_id=tid, geracao=g, projeto=reserva["projeto"],
                                      plano_sha256=reserva["plano"]["sha256"], base_git=reserva["base_git"],
                                      commit=commit, arquivos=arquivos, omitidos=omitidos)
@@ -221,7 +231,10 @@ class ClienteMac:
             if u.arvore(entradas)[0] != e["arvore"]:
                 self._chamar("falhar", trabalho_id=tid, geracao=g, motivo="A revisão mudou antes do teste do Mac")
                 return "volta_recusada"
-            passou, resumo = self._do_projeto(reserva["projeto"])[1](revisao)
+            try:
+                passou, resumo = self._do_projeto(reserva["projeto"])[1](revisao)
+            except subprocess.TimeoutExpired:
+                passou, resumo = False, "tempo limite excedido"
             e.update(fase="testado", teste_ok=bool(passou), teste_resumo=str(resumo)[:200])
             self._salvar(e)
         if not e["teste_ok"]:
@@ -264,7 +277,7 @@ def main(argv=None) -> int:  # pragma: no cover - uso real no Mac, com git e SSH
         def teste(pasta: Path):
             r = subprocess.run(comando, cwd=pasta, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
             if r.returncode == 125:
-                raise ErroTransporte("ambiente de teste do Mac indisponível")
+                raise AmbienteIndisponivel("ambiente de teste do Mac indisponível")
             return r.returncode == 0, f"saída {r.returncode}"
         return (lambda base: u.instantaneo_git(repo, base)), teste
 

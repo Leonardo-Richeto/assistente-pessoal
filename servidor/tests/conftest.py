@@ -1,7 +1,12 @@
 import os
+import time
 
 import fastmcp
 import pytest
+
+# O SQLite devolve datas sem fuso, lidas no fuso da máquina: a VM e os contêineres estão em UTC.
+os.environ["TZ"] = "America/Sao_Paulo"
+time.tzset()
 
 
 def _banco_do_processo():

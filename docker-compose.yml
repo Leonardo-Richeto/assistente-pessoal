@@ -87,6 +87,7 @@ services:
       FILA_TITULAR: ${FILA_TITULAR:-}
       # Controles remotos da fila (pausar, retomar, responder, cancelar): só depois do roteiro 8.3.
       FILA_CONTROLAR: ${FILA_CONTROLAR:-false}
+      FILA_PROJETOS: ${FILA_PROJETOS:-agente-whatsapp}
       # Caminho DENTRO do container: vazio desliga o vault; /vault liga.
       VAULT_PATH: ${VAULT_PATH:-}
       PAPERLESS_URL: ${PAPERLESS_URL:-}

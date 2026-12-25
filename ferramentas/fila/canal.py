@@ -32,6 +32,10 @@ class ErroTransporte(Exception):
     """Sem resposta: o efeito do pedido é incerto."""
 
 
+class AmbienteIndisponivel(ErroTransporte):
+    """O Docker do teste não respondeu. A porta está no ar: só o trabalho desse projeto espera."""
+
+
 def ler_token(caminho: Path) -> str:
     info = os.lstat(caminho)
     if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077 or info.st_uid != os.getuid():

@@ -83,7 +83,7 @@ class Config(BaseSettings):
     fila_controlar: bool = False
     fila_titular: str = ""  # Conta autenticada autorizada na instância pessoal (Ficha 24).
     # Projetos que a fila aceita (Ficha 24, Leonardo 2026-12-22: qualquer projeto cadastrado). Vírgula separa.
-    fila_projetos: list[str] = ["agente-whatsapp"]
+    fila_projetos: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["agente-whatsapp"])
 
     fuso: str = "America/Sao_Paulo"
 

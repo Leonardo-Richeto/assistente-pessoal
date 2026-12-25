@@ -10,7 +10,9 @@ da confirmação do servidor).
 import gzip
 import json
 import os
+import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -654,3 +656,121 @@ def test_verificador_com_pasta_sem_marca_e_pythonpath(tmp_path):
     assert "PYTHONPATH=." in chamadas[0] and chamadas[0][-1].endswith("'tests'")
     with pytest.raises(u.UnidadeInvalida):
         X.verificador({**cfg, "pasta": "../fora"}, lambda c, **k: _saida(0, ""))(tmp_path, "t")
+
+
+# Achados da revisão independente (2026-12-25): um projeto com problema não segura o outro, na VM nem no integrador.
+def _ate(passo, n=8):
+    feitos = []
+    for _ in range(n):
+        try:
+            feitos.append(passo())
+        except Exception as e:
+            feitos.append(type(e).__name__)
+    return feitos
+
+
+@pytest.mark.parametrize("problema", ["docker", "canal"])
+def test_erro_persistente_na_vm_nao_segura_o_outro_projeto(dois, problema):
+    opcoes = {}
+    if problema == "docker":
+        def sem_docker(repo, tarefa):
+            raise X.AmbienteIndisponivel("sem docker")
+        dois.perfis[PROJETO_FILA] = X.Perfil(verificar=sem_docker)
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis, **opcoes)
+    if problema == "canal":
+        original = vm._entregar
+        vm._entregar = lambda e, d: (_ for _ in ()).throw(ErroCanal("destino_desconhecido", "x")) \
+            if e["reserva"]["projeto"] == PROJETO_FILA else original(e, d)
+    assert mac.passo() == "enviado"
+    b = dois.pedir(OUTRO, "c1")
+    assert mac.passo() == "enviado"
+    feitos = _ate(vm.ciclo)
+    assert "devolvido" in feitos, feitos
+    assert dois.amb.estado(a) == "reservado" and _ate(mac.passo, 2)[0] == "concluido"
+    assert dois.amb.estado(b) == "concluido"
+
+
+def test_cancelado_no_meio_da_preparacao_larga_a_reserva(dois):
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    mac.passo()
+    dois.canal_vm.falhas["associar_sessao"] = ["antes"] * 5
+    _ate(vm.ciclo, 1)
+    dois.amb.fila.cancelar(a, dois.amb.titular, "desisti")
+    b = dois.pedir(OUTRO, "c1")
+    mac.passo()
+    assert _ate(vm.ciclo, 4)[:3] == ["reserva_perdida", "iniciado", "devolvido"]
+    assert dois.amb.estado(a) == "cancelado" and dois.amb.estado(b) == "pendente"  # passado ao integrador
+
+
+def test_teste_lento_e_vermelho_na_vm_roda_uma_vez_e_registra_a_falha(dois):
+    rodadas = []
+
+    def lento(repo, tarefa):
+        rodadas.append(1)
+        dois.amb.relogio.avancar(130)
+        return False, "1 failed"
+    dois.perfis[PROJETO_FILA] = X.Perfil(verificar=lento)
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    mac.passo()
+    feitos = _ate(vm.ciclo, 6)
+    assert len(rodadas) == 1 and dois.amb.estado(a) == "falhou", feitos
+    assert any("1 failed" in m for m in _motivo(dois, a))
+
+
+def test_teste_da_vm_renova_as_reservas_e_espera_a_vaga(dois, monkeypatch):
+    monkeypatch.setattr(X, "RENOVAR_S", 0.01)
+    renovadas = []
+
+    class Canal:
+        def chamar(self, acao, **d):
+            renovadas.append((acao, d["trabalho_id"]))
+    vm = dois.vm(perfis=dois.perfis)
+    vm._salvar({"trabalho_id": 7, "geracao": 1, "fase": "executando"})
+    vm.canal = Canal()
+    with vm._renovando():
+        limite = time.time() + 5
+        while not renovadas and time.time() < limite:
+            time.sleep(0.01)
+    assert ("renovar", 7) in renovadas
+    with r.trava(r.ROOT / ".executor"):
+        e = {"trabalho_id": 7, "geracao": 1, "reserva": {"projeto": OUTRO}}
+        assert vm._entregar(e, r.ROOT / "fila-7-g1") == "aguardando_vaga"
+
+
+@pytest.mark.parametrize("problema", [subprocess.CalledProcessError(128, "git"), FileNotFoundError("base")])
+def test_base_ausente_no_integrador_vira_falha_e_nao_trava(dois, problema):
+    a, b = dois.pedir(PROJETO_FILA, "plano-a"), dois.pedir(OUTRO, "c1")
+    mac = dois.integrador()
+
+    def sem_base(base):
+        raise problema
+    mac.fonte = sem_base
+    assert _ate(mac.passo, 2) == ["recusado", "enviado"]
+    assert dois.amb.estado(a) == "falhou" and dois.amb.estado(b) == "pendente"  # passado à VM
+    assert any("base" in m for m in _motivo(dois, a))
+
+
+def test_aceite_que_estoura_o_tempo_reprova(dois):
+    a = dois.pedir(PROJETO_FILA, "plano-a")
+    mac, vm = dois.integrador(), dois.vm(perfis=dois.perfis)
+    mac.passo(), vm.ciclo(), vm.ciclo()
+
+    def demorado(pasta):
+        raise subprocess.TimeoutExpired("aceite", 1800)
+    mac.teste = demorado
+    assert mac.passo() == "teste_falhou" and dois.amb.estado(a) == "falhou"
+
+
+def test_integrador_nao_reserva_projeto_que_nao_conhece(dois):
+    b = dois.pedir(OUTRO, "c1")
+    assert dois.mac().passo() == "ocioso"  # a base do segundo projeto não está montada
+    assert dois.amb.estado(b) == "pendente"
+
+
+@pytest.mark.parametrize("teste", [{}, {"testes": "x"}, {"imagem": "Inválida!"}, {"imagem": "ok:1", "pasta": "../x"}])
+def test_perfil_com_teste_invalido_para_na_leitura(teste):
+    with pytest.raises(u.UnidadeInvalida):
+        X.ler_perfis({"perfis": {OUTRO: {"teste_vm": teste}}})

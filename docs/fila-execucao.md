@@ -41,6 +41,37 @@ Diferenças da instalação real em relação às seções 3 a 5:
 
 Valores entre `<...>` são do ambiente de Leonardo e não vão para o repo (D22): usuário, hosts, tokens, caminhos.
 
+### Mais de um projeto (P11.2, 2026-12-25)
+
+Cada projeto tem um perfil escrito pelo dono em três lugares. Nada disso vem da fila.
+
+| Onde | O quê |
+|---|---|
+| i7, `FILA_PROJETOS` no `.env` (servidor) e no `fila.env` (porta) | nomes aceitos, separados por vírgula |
+| i7, integrador | base Git em `fila-base/<projeto>` e `aceite-<projeto>.sh` na imagem |
+| VM, `~/.config/fila/executor.json` | `perfis`, abaixo |
+
+```json
+{"titular": "<identidade>", "maquina": "vm-dev", "devolver_para": "i7", "socket": "<socket>",
+ "perfis": {
+  "agente-whatsapp": {"teste_vm": {"imagem": "<imagem do agente>", "deselecionar": ["<teste>"]}},
+  "assistente-pessoal": {
+   "teste_vm": {"imagem": "fila-teste-assistente:1", "pasta": "servidor", "testes": "tests", "marca": "",
+                "pythonpath": ".", "processos": 2},
+   "env": {"COMPOSE_FILE": "docker-compose.teste.yml"}, "testar_durante": true,
+   "modelo": ["claude-sonnet-5-6", "medium"], "modelos": {"c1": ["claude-opus-5-6", "medium"]}}}}
+```
+
+- Sem `perfis`, vale o formato antigo: só o agente WhatsApp. Projeto sem perfil é recusado.
+- `modelos` associa o nome do plano ao modelo e ao esforço. Plano fora da lista usa `modelo`.
+- `testar_durante`: o Claude também roda o Compose de teste (com Postgres). No fim, o executor remove os contêineres
+  daquela tarefa.
+- A imagem do teste sai de `docker build --target teste -t fila-teste-assistente:1 servidor`. Dependência nova pede
+  imagem nova na VM e no integrador.
+- **`executor_fila.py`, `retomada.py`, `unidade.py` e `canal.py` sobem juntos.** Versões misturadas não funcionam.
+- Um projeto parado ou com problema não segura o outro. O motivo aparece no log do executor e do integrador.
+- A suíte do assistente leva cerca de 2,5 min na VM. O executor renova as reservas durante o teste.
+
 ## 1. Peças e onde rodam
 
 | Peça | Arquivo | Onde | Liga com | Padrão |

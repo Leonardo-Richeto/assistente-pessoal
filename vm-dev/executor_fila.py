@@ -25,6 +25,7 @@ dono, nunca da fila. Projeto sem perfil é recusado. Um projeto parado (pausa, p
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import tempfile
 import json
@@ -33,7 +34,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional, Tuple
@@ -45,11 +48,12 @@ for _p in (AQUI, AQUI.parent / "ferramentas" / "fila"):
 
 import retomada as r  # noqa: E402
 import unidade as u  # noqa: E402
-from canal import Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: E402
+from canal import AmbienteIndisponivel, Canal, ErroCanal, ErroTransporte, ler_token, repetir  # noqa: E402
 
 CAPACIDADES = frozenset({"ler_repositorio", "escrever_repositorio", "executar_testes"})
 MIN_LIVRE = 4 * 1024 ** 3  # o retomada e o Compose de teste precisam de folga; abaixo disso não reserva
 INTERVALO_S = 10
+RENOVAR_S = 40  # durante o teste do supervisor: a porta dá o contato por perdido em 120 s
 PARADO = {"pausado", "aguardando_decisao", "pausa_aguarda_pergunta"}  # espera o titular: outro projeto pode seguir
 PERDIDA = {"geracao_antiga", "estado_invalido", "executor_errado", "nao_encontrado"}
 QUADRO = (
@@ -117,6 +121,14 @@ class ExecucaoSystemd:
         if r.ler(d)["fase"] not in ("concluida", "cancelada"):
             r.controlar(d, "--cancelar")
 
+    def limpar(self, d, repo):
+        """Remove os contêineres de teste só do projeto Compose desta tarefa (o Postgres fica ligado depois do run)."""
+        try:
+            subprocess.run(["docker", "compose", "-p", f"tarefa-{d.name}", "--profile", "test", "rm", "-sf"], cwd=repo,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+        except (OSError, subprocess.SubprocessError):
+            print(f"limpeza dos contêineres de {d.name} não terminou", flush=True)
+
 
 class ExecucaoDireta(ExecucaoSystemd):
     """Sem systemd (testes e ensaio manual): `passo` roda uma tentativa do worker no próprio processo; o próximo
@@ -133,6 +145,9 @@ class ExecucaoDireta(ExecucaoSystemd):
             r.ctl = original
 
     def iniciar(self, d):
+        return None
+
+    def limpar(self, d, repo):
         return None
 
     def passo(self, d):
@@ -190,26 +205,36 @@ class Executor:
         for e in ativos:
             try:
                 feitos.append(self._acompanhar(e))
-            except ErroCanal as recusa:  # recusa num trabalho não segura o outro
-                erro = erro or recusa
+            except ErroTransporte as fora:
+                if not isinstance(fora, AmbienteIndisponivel):
+                    raise  # a porta está fora: vale para todos
+                erro = self._anotar(e, fora) or erro or fora
+            except Exception as problema:  # um trabalho com problema não segura o outro
+                erro = self._anotar(e, problema) or erro or problema
         andando = [f for f in feitos if f not in PARADO]
         if andando:
             return andando[0]
-        if erro:
-            raise erro
         locais = {e["trabalho_id"] for e in ativos}
         for reserva in self._chamar("minhas_reservas"):
             if reserva["trabalho_id"] not in locais:  # resposta de `reservar` perdida antes de gravar o estado local
                 return self._adotar(reserva)
         if not ativos:
             return self._reservar()
+        # Todos parados ou com problema: os projetos livres seguem; o erro só sobe se não houver o que fazer.
         ocupados = {e["reserva"]["projeto"] for e in ativos}
         for projeto in self.perfis:
             if projeto not in ocupados:
                 novo = self._reservar(projeto=projeto)
                 if novo != "ocioso":
                     return novo
+        if erro:
+            raise erro
         return feitos[0]
+
+    @staticmethod
+    def _anotar(e: dict, problema: Exception) -> None:
+        codigo = getattr(problema, "codigo", None) or type(problema).__name__
+        print(f"trabalho {e['trabalho_id']}: {codigo}", file=sys.stderr, flush=True)
 
     def rodar(self) -> None:  # pragma: no cover - laço do serviço
         while True:
@@ -219,6 +244,8 @@ class Executor:
                 print(f"porta indisponível: {type(e).__name__}", flush=True)
             except ErroCanal as e:  # recusa não tratada: registra e segue; o serviço não pode morrer por ela
                 print(f"recusa da porta: {e.codigo}", flush=True)
+            except Exception as e:  # sem o texto: pode ter dado do trabalho
+                print(f"erro inesperado: {type(e).__name__}", flush=True)
             self.dormir(INTERVALO_S)
 
     def _reservar(self, **filtro) -> str:
@@ -254,6 +281,10 @@ class Executor:
             self._arquivar(e)
         self._salvar(e)
         try:
+            if reserva.get("estado") == "incerto":
+                raise ErroCanal("contato_incerto", "reserva sem contato")
+            if e.get("falha"):
+                return self._falhar(e, e["falha"])
             return self._preparar(e)
         except (u.UnidadeInvalida, ValueError) as erro:
             return self._falhar(e, f"Conferência recusou a unidade: {erro}")
@@ -267,7 +298,15 @@ class Executor:
                 # próximo ciclo retoma a preparação (o cadastro já feito é reaproveitado).
                 self._chamar("reconciliar", trabalho_id=e["trabalho_id"], geracao=e["geracao"],
                              motivo="Executor da VM segue vivo; preparação interrompida")
+                e["reserva"] = {**e["reserva"], "estado": "reservado"}
+                self._salvar(e)
                 return "reconciliado"
+            if erro.codigo in PERDIDA:
+                try:  # recusa do passo ou reserva perdida (cancelada no meio da preparação)? A renovação diz.
+                    self._chamar("renovar", trabalho_id=e["trabalho_id"], geracao=e["geracao"])
+                except ErroCanal as renovacao:
+                    if renovacao.codigo in PERDIDA:
+                        return self._perder(e, r.pasta(e["tarefa"]), renovacao.codigo)
             raise
 
     @staticmethod
@@ -376,6 +415,8 @@ class Executor:
             return "pausado"
         if renovacao["estado"] == "aguardando_decisao":
             return "aguardando_decisao"
+        if e.get("falha"):  # reprovado antes, sem conseguir avisar a porta: não repete o teste
+            return self._falhar(e, e["falha"])
         self.execucao.passo(d)
         fase = r.ler(d)["fase"]
         if fase == "concluida":
@@ -389,27 +430,66 @@ class Executor:
         # Reserva cancelada, liberada ou passada: para a tarefa e não escreve mais nada na fila.
         try:
             self.execucao.cancelar(d)
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
         e["fase"], e["motivo"] = "perdido", codigo
         self._salvar(e)
+        self._limpar(e)
         return "reserva_perdida"
 
     def _falhar(self, e: dict, motivo: str) -> str:
-        motivo = re.sub(r"\s+", " ", motivo)[:300]
+        motivo = e["falha"] = re.sub(r"\s+", " ", motivo)[:300]
+        self._salvar(e)  # antes de avisar: com o contato perdido, o próximo ciclo só repete o aviso
         try:
             self._chamar("falhar", trabalho_id=e["trabalho_id"], geracao=e["geracao"], motivo=motivo)
         except ErroCanal as erro:
+            if erro.codigo == "contato_incerto":
+                self._chamar("reconciliar", trabalho_id=e["trabalho_id"], geracao=e["geracao"],
+                             motivo="Executor da VM segue vivo; falta registrar a falha")
+                e["reserva"] = {**e["reserva"], "estado": "reservado"}
+                self._salvar(e)
+                return "reconciliado"
             if erro.codigo not in PERDIDA:
                 raise
         e["fase"], e["motivo"] = "falhou", motivo
         self._salvar(e)
+        self._limpar(e)
         return "falhou"
+
+    def _limpar(self, e: dict) -> None:
+        perfil = self.perfis.get(e["reserva"]["projeto"])
+        if perfil and perfil.testar_durante and e.get("repo") and Path(e["repo"]).is_dir():
+            self.execucao.limpar(r.pasta(e["tarefa"]), Path(e["repo"]))
+
+    @contextmanager
+    def _renovando(self):
+        """Renova todas as reservas locais enquanto o teste do supervisor prende o ciclo."""
+        fim = threading.Event()
+
+        def laco():
+            while not fim.wait(RENOVAR_S):
+                for x in list(self._locais()):
+                    try:
+                        self.canal.chamar("renovar", trabalho_id=x["trabalho_id"], geracao=x["geracao"])
+                    except Exception:  # o ciclo seguinte trata: aqui só se mantém o contato
+                        continue
+        fio = threading.Thread(target=laco, daemon=True)
+        fio.start()
+        try:
+            yield
+        finally:
+            fim.set()
+            fio.join(timeout=30)
 
     def _entregar(self, e: dict, d: Path) -> str:
         tid, g = e["trabalho_id"], e["geracao"]
         reserva = e["reserva"]
         if not e.get("volta_sha"):
+            try:  # a VM roda um por vez: o teste do supervisor espera o Claude de outro projeto terminar
+                vaga = r.trava(r.ROOT / ".executor", fcntl.LOCK_EX | fcntl.LOCK_NB)
+                vaga.__enter__()
+            except BlockingIOError:
+                return "aguardando_vaga"
             try:
                 ida_bruto = (self.estado_dir / f"{tid}-ida.gz").read_bytes()
                 ida = u.abrir(ida_bruto, e["ida_sha"])
@@ -426,7 +506,8 @@ class Executor:
                 if perfil.verificar is not None:
                     u.exigir(u.head(repo) == base.base_git, "HEAD diferente da base aprovada")
                     antes, _ = u.ler_copia(repo)
-                    aprovado, resumo = perfil.verificar(repo, d.name)
+                    with self._renovando():
+                        aprovado, resumo = perfil.verificar(repo, d.name)
                     u.exigir(aprovado, f"Teste automático da VM falhou: {resumo}")
                     depois, _ = u.ler_copia(repo)
                     u.exigir(antes == depois, "a cópia mudou durante o teste da VM")
@@ -435,6 +516,8 @@ class Executor:
                                                     repo=repo, geracao=g, evidencias=evidencias)
             except (u.UnidadeInvalida, OSError, ValueError) as erro:
                 return self._falhar(e, f"Entrega recusada na conferência: {erro}")
+            finally:
+                vaga.__exit__(None, None, None)
             gravar_bytes(self.estado_dir / f"{tid}-volta.gz", bruto)
             e.update(volta_sha=sha, arvore=arvore)
             self._salvar(e)
@@ -445,6 +528,7 @@ class Executor:
                      artefato_sha256=e["volta_sha"])
         e["fase"] = "devolvido"
         self._salvar(e)
+        self._limpar(e)
         return "devolvido"
 
 
@@ -456,6 +540,8 @@ def comando_teste_vm(cfg: dict, repo: Path, nome: str) -> list[str]:
     u.exigir(re.fullmatch(r"[a-z0-9][a-z0-9_.:/-]{0,127}", imagem), "imagem de teste inválida")
     u.exigir(pasta == "." or u.conferir_caminho(pasta), "pasta de teste inválida")
     pytest = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", *(["-m", marca] if marca else []), caminho]
+    if cfg.get("processos"):  # pytest-xdist na imagem
+        pytest += ["-n", str(int(cfg["processos"]))]
     for item in cfg.get("deselecionar", []):
         pytest += ["--deselect", item]
     dentro = f"cp -R /src /tmp/e && cd {_aspas('/tmp/e/' + pasta)} && exec " + " ".join(_aspas(p) for p in pytest)
@@ -463,7 +549,7 @@ def comando_teste_vm(cfg: dict, repo: Path, nome: str) -> list[str]:
             "--tmpfs", "/tmp:exec", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
             *(["-e", f"PYTHONPATH={cfg['pythonpath']}"] if cfg.get("pythonpath") else []),
-            "--mount", f"type=bind,src={repo},dst=/src,readonly", imagem, "sh", "-c", dentro]
+            "--mount", f"type=bind,src={repo},dst=/src,readonly", "--entrypoint", "sh", imagem, "-c", dentro]
 
 
 def _aspas(texto: str) -> str:
@@ -480,7 +566,7 @@ def verificador(cfg: dict, rodar=subprocess.run) -> Verificador:
             rodar(["docker", "rm", "-f", nome], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
             return False, "tempo limite excedido"
         if saida.returncode == 125:
-            raise ErroTransporte("ambiente de teste da VM indisponível")
+            raise AmbienteIndisponivel("ambiente de teste da VM indisponível")
         resumo = re.findall(rb"^=*\s*(\d+ passed[^\n=]*?)\s*=*$", saida.stdout, re.MULTILINE)
         if saida.returncode or not resumo:
             return False, f"saída {saida.returncode}" + (f": {resumo[-1].decode()}" if resumo else "")
@@ -501,6 +587,9 @@ def ler_perfis(cfg: dict) -> Dict[str, Perfil]:
         for par in [*pares, *p.get("modelos", {}).values()]:
             u.exigir(isinstance(par, list) and len(par) == 2 and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,79}", str(par[0]))
                      and par[1] in ("low", "medium", "high"), f"perfil {nome} com modelo ou esforço inválido")
+        if p.get("teste_vm") is not None:
+            u.exigir(isinstance(p["teste_vm"].get("imagem"), str), f"perfil {nome} sem a imagem do teste_vm")
+            comando_teste_vm(p["teste_vm"], Path("/repo"), "conferencia")  # imagem e pasta inválidas param aqui
         env = p.get("env")
         perfis[nome] = Perfil(
             verificar=verificador(p["teste_vm"]) if p.get("teste_vm") else None,

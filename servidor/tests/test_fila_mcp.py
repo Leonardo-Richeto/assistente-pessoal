@@ -305,3 +305,13 @@ def test_fila_projetos_invalido_nao_sobe(amb, valor):
 def test_fila_projetos_le_lista_com_virgula(amb):
     cfg = amb.cfg.model_validate(amb.cfg.model_dump() | {"fila_projetos": "agente-whatsapp, assistente-pessoal"})
     assert cfg.fila_projetos == ["agente-whatsapp", "assistente-pessoal"]
+
+
+def test_fila_projetos_vem_do_ambiente(monkeypatch):
+    """Pelo ambiente, como no container: sem NoDecode o pydantic exige JSON e o servidor não sobe."""
+    from assistente.config import Config
+
+    monkeypatch.setenv("DATABASE_URL_LEITURA", "sqlite://")
+    monkeypatch.setenv("DATABASE_URL_ESCRITA", "sqlite://")
+    monkeypatch.setenv("FILA_PROJETOS", "agente-whatsapp, assistente-pessoal")
+    assert Config(_env_file=None).fila_projetos == ["agente-whatsapp", "assistente-pessoal"]
