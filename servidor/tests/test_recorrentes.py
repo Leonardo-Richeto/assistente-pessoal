@@ -134,7 +134,7 @@ def test_previsao_soma_as_partes():
     julho = previsao(itens, HOJE, date(2026, 7, 1))
     assert julho["gasto_ate_hoje"] == "0.00" and julho["ritmo_do_resto"]["dias_que_faltam"] == 31
     assert julho["recorrentes_que_faltam"]["itens"][0]["data_esperada"] == "2026-07-20"
-    assert julho["previsao"] == "460.00"  # 50 + 100 + 31 dias de 10
+    assert julho["previsao"] == "417.22"  # 50 + 100 + 31 dias de 8,62
 
 
 def test_recorrente_ja_cobrada_no_mes_nao_conta_de_novo():
