@@ -8,6 +8,8 @@ Lê JSONL da entrada padrão: um resumo por linha (o JSON que `ferramentas/sesso
 Cada resumo é dado de fora: tipos conferidos um a um, textos cortados ao tamanho das colunas, listas cortadas
 (arquivos 50, comandos 30, commits 20), campo desconhecido descartado. `maquina` só com `[a-z0-9._-]`, até 60 (o
 hook já normaliza; fora disso, recusa). Linha inválida é recusada sozinha; as outras seguem.
+`ativo_min` e `tokens` (versão 3) são opcionais: sem eles, ou na versão 2, a sessão entra sem medida (nulo). Nome de
+modelo fora do formato recusa a linha; passou de 20 modelos, corta.
 
 Grava pela conexão de escrita (`DATABASE_URL_ESCRITA`, só INSERT e SELECT em `sessoes`) numa transação, com UMA
 linha de `auditoria` por execução (`sessoes_importar`, `sessoes`, `criar`, autor `sessoes_importar`; `dados` só com
@@ -45,7 +47,7 @@ from .segredos import tirar_segredos
 
 MAX_LINHAS = 2000
 MAX_BYTES = 2 * 1024 * 1024
-VERSOES_CONHECIDAS = {2}  # VERSAO_RESUMO de ferramentas/sessoes/resumo.py
+VERSOES_CONHECIDAS = {2, 3}  # VERSAO_RESUMO de ferramentas/sessoes/resumo.py; a 3 trouxe `ativo_min` e `tokens`
 ID_SESSAO = re.compile(r"[A-Za-z0-9-]{8,80}")  # sempre com fullmatch
 ID_COMMIT = re.compile(r"[0-9a-f]{7,40}")
 MAQUINA = re.compile(r"[a-z0-9._-]{1,60}")  # sempre com fullmatch; = resumo.nome_maquina do hook
@@ -55,6 +57,10 @@ TAMANHOS = {"projeto": 120, "raiz": 300, "titulo": 200, "motivo_fim": 40}
 LISTAS = {"arquivos": (50, 300), "comandos": (30, 300)}  # (itens, caracteres por item)
 MAX_COMMITS, MAX_MENSAGEM_COMMIT = 20, 200
 MAX_DURACAO_MIN = 1_000_000
+MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")  # sempre com fullmatch; = resumo._MODELO do hook
+MAX_MODELOS = 20
+CAMPOS_TOKENS = ("entrada", "saida", "cache_leitura", "cache_escrita")
+MAX_TOKENS = 10**12
 ANOS = (2000, 2100)
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -127,6 +133,31 @@ def _commits(valor: Any) -> list[dict]:
     return commits
 
 
+def _ativo(valor: Any, duracao: int) -> int | None:
+    if valor is None:
+        return None
+    if _inteiro(valor, "ativo_min", 0, MAX_DURACAO_MIN) > duracao:
+        raise Recusa("ativo_min: maior que duracao_min")
+    return valor
+
+
+def _tokens(valor: Any) -> dict | None:
+    """{modelo: {entrada, saida, cache_leitura, cache_escrita}}; campo desconhecido é descartado."""
+    if valor is None:
+        return None
+    if not isinstance(valor, dict):
+        raise Recusa("tokens: não é objeto")
+    limpo = {}
+    for modelo, contagem in list(valor.items())[:MAX_MODELOS]:
+        if MODELO.fullmatch(modelo) is None:
+            raise Recusa("tokens: nome de modelo inválido")
+        if not isinstance(contagem, dict):
+            raise Recusa("tokens: item não é objeto")
+        limpo[modelo] = {campo: _inteiro(contagem.get(campo), f"tokens.{campo}", 0, MAX_TOKENS)
+                         for campo in CAMPOS_TOKENS}
+    return limpo
+
+
 def validar(dado: Any) -> dict:
     """Resumo validado e limpo, pronto para `Sessao(**...)`. Campo desconhecido é descartado. Levanta `Recusa`."""
     if not isinstance(dado, dict):
@@ -161,6 +192,9 @@ def validar(dado: Any) -> dict:
     }
     for campo, (itens, tamanho) in LISTAS.items():
         limpo[campo] = [_texto(item, campo, tamanho) for item in _lista(dado[campo], campo)[:itens]]
+    if dado["versao_resumo"] >= 3:
+        limpo["ativo_min"] = _ativo(dado.get("ativo_min"), limpo["duracao_min"])
+        limpo["tokens"] = _tokens(dado.get("tokens"))
     return limpo
 
 

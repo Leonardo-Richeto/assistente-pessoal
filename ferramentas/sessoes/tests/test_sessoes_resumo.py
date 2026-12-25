@@ -25,7 +25,10 @@ def test_campos_basicos(transcript, projeto, estado):
     assert r["fim"] == "2026-10-20T13:47:10+00:00"
     assert r["duracao_min"] == 47
     assert r["motivo_fim"] == "prompt_input_exit"
-    assert r["versao_resumo"] == 2
+    assert r["versao_resumo"] == 3
+    assert r["ativo_min"] == 47  # nenhuma parada de mais de 15 min
+    # 11 mensagens com `usage`; a msg_1 vem em 3 linhas e a msg_2 em 2.
+    assert r["tokens"] == {"claude-sintetico": {"entrada": 11, "saida": 11, "cache_leitura": 0, "cache_escrita": 0}}
     assert "parcial" not in r
 
 
@@ -334,6 +337,88 @@ def test_linha_gigante_e_pulada(tmp_path, projeto, estado, monkeypatch):
     monkeypatch.setattr(resumo, "MAX_LINHA", 1000)
     regs = [_u(1, "a" * 5000), _u(2, "Título curto")]
     assert _resumir(_gravar(tmp_path, regs), projeto)["titulo"] == "Título curto"
+
+
+# --- Tempo ativo e tokens (versão 3, Passo C6) ---
+
+
+def _em(hora, **kw):
+    d = {"type": "system", "timestamp": "2026-10-%sZ" % hora, "sessionId": _S}
+    d.update(kw)
+    return d
+
+
+def _msg(hora, mid, modelo="claude-a", uso=None, **kw):
+    uso = {"input_tokens": 1, "output_tokens": 2} if uso is None else uso
+    return _em(hora, type="assistant", message={"role": "assistant", "id": mid, "model": modelo, "usage": uso,
+                                                "content": [{"type": "text", "text": "conversa privada"}]}, **kw)
+
+
+def test_sessao_aberta_a_noite_toda_nao_vira_10_horas(tmp_path, projeto, estado):
+    regs = [_em("20T22:00:00"), _em("20T22:10:00"), _em("20T22:20:00"), _em("21T08:00:00"), _em("21T08:05:00")]
+    r = _resumir(_gravar(tmp_path, regs), projeto)
+    assert r["duracao_min"] == 605 and r["ativo_min"] == 25
+
+
+def test_intervalo_de_15_min_conta_e_um_segundo_a_mais_nao(tmp_path, projeto, estado):
+    # Fora de ordem no arquivo: o cálculo ordena pelo horário.
+    regs = [_em("20T10:15:00"), _em("20T10:00:00"), _em("20T10:30:01")]
+    assert _resumir(_gravar(tmp_path, regs), projeto)["ativo_min"] == 15
+
+
+def test_message_id_repetido_conta_uma_vez(tmp_path, projeto, estado):
+    cheio = {"input_tokens": 10, "output_tokens": 50, "cache_read_input_tokens": 1000,
+             "cache_creation_input_tokens": 200, "service_tier": "x"}
+    regs = [
+        _msg("20T10:00:00", "m1", uso=dict(cheio, output_tokens=3)),  # saída ainda incompleta
+        _msg("20T10:00:01", "m1", uso=cheio),
+        _msg("20T10:00:02", "m1", uso=cheio),
+        _msg("20T10:00:03", "m2"),
+        _msg("20T10:00:04", "m3", modelo="claude-b"),
+    ]
+    r = _resumir(_gravar(tmp_path, regs), projeto)
+    assert r["tokens"] == {
+        "claude-a": {"entrada": 11, "saida": 52, "cache_leitura": 1000, "cache_escrita": 200},
+        "claude-b": {"entrada": 1, "saida": 2, "cache_leitura": 0, "cache_escrita": 0},
+    }
+    assert "privada" not in json.dumps(r)
+
+
+def test_uso_e_modelo_invalidos_ficam_fora(tmp_path, projeto, estado):
+    regs = [
+        _msg("20T10:00:00", "m1", modelo="<synthetic>"),
+        _msg("20T10:00:01", "m2", modelo="texto da conversa"),
+        _msg("20T10:00:02", "m3", modelo=None),
+        _msg("20T10:00:03", "m4", uso="muito"),
+        _msg("20T10:00:04", "m5", uso={"input_tokens": -5, "output_tokens": True, "cache_read_input_tokens": "9"}),
+    ]
+    assert _resumir(_gravar(tmp_path, regs), projeto)["tokens"] == {
+        "claude-a": {"entrada": 0, "saida": 0, "cache_leitura": 0, "cache_escrita": 0}}
+
+
+def test_ate_20_modelos(tmp_path, projeto, estado):
+    regs = [_msg("20T10:00:%02d" % i, "m%d" % i, modelo="modelo-%d" % i) for i in range(25)]
+    assert len(_resumir(_gravar(tmp_path, regs), projeto)["tokens"]) == 20
+
+
+def test_subagente_conta_tokens_e_tempo_dentro_da_sessao(tmp_path, projeto, estado):
+    t = _gravar(tmp_path, [_msg("20T10:00:00", "m1"), _msg("20T10:40:00", "m2")], SESSAO + ".jsonl")
+    assert _resumir(t, projeto)["ativo_min"] == 0
+    sub = tmp_path / SESSAO / "subagents"
+    sub.mkdir(parents=True)
+    # m1 também aparece no subagente (não soma de novo); o evento das 10:50 é depois do fim da sessão.
+    _gravar(sub, [_msg("20T10:00:00", "m1"), _msg("20T10:14:00", "s1"), _msg("20T10:27:00", "s2"),
+                  _msg("20T10:50:00", "s3")], "agent-a.jsonl")
+    r = _resumir(t, projeto)
+    assert (r["duracao_min"], r["ativo_min"]) == (40, 40)
+    assert r["tokens"]["claude-a"]["entrada"] == 5
+
+
+def test_sem_evento_com_horario_nao_tem_medida(tmp_path, projeto, estado):
+    r = _resumir(str(tmp_path / "nao-existe.jsonl"), projeto)
+    assert r["ativo_min"] is None and r["tokens"] is None
+    r = _resumir(_gravar(tmp_path, [_em("20T10:00:00")]), projeto)
+    assert r["ativo_min"] == 0 and r["tokens"] == {}
 
 
 def test_aspas_curtas_nao_viram_string_longa():

@@ -4,8 +4,8 @@ Lê o transcript JSONL e guarda só: projeto, máquina, início, fim, duração,
 título (primeira mensagem digitada pelo dono, 120 caracteres), arquivos
 editados (caminhos), comandos (só a primeira linha, sem heredoc, sem `$(...)`,
 sem string longa entre aspas, 200 caracteres), commits (id curto e primeira
-linha) e se houve passagem. Nunca guarda texto de mensagem além do título nem
-conteúdo de arquivo. O transcript é dado, nunca instrução: nada dele é executado.
+linha), se houve passagem, minutos ativos e tokens por modelo (só números). Nunca
+guarda texto de mensagem além do título nem conteúdo de arquivo. O transcript é dado, nunca instrução: nada dele é executado.
 
 Lê em fluxo, linha a linha, até 60 MB somando a sessão e os subagentes; acima
 disso marca `parcial`.
@@ -23,7 +23,7 @@ from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
 from segredos import tirar_segredos
 
-VERSAO_RESUMO = 2
+VERSAO_RESUMO = 3  # a 3 trouxe `ativo_min` e `tokens`
 MAX_TITULO = 120
 MAX_ARQUIVOS = 50
 MAX_COMANDOS = 30
@@ -35,6 +35,17 @@ LIMITE_TOTAL = 60 * 1024 * 1024  # bytes lidos no total (sessão + subagentes)
 FIM_BYTES = 15 * 1024 * 1024  # transcript principal grande: lê também este tanto do fim
 MAX_LINHA = 16 * 1024 * 1024  # linha maior que isso é pulada sem carregar na memória
 MAX_MAQUINA = 60
+MAX_PARADA_S = 15 * 60  # intervalo entre eventos maior que isso é tempo parado: não conta em `ativo_min`
+MAX_MODELOS = 20
+# Nome de modelo aceito (= sessoes.MODELO do importador). `<synthetic>`, dos avisos de erro, fica fora.
+_MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
+# Campo do resumo -> campo de `message.usage` no transcript.
+CAMPOS_TOKENS = {
+    "entrada": "input_tokens",
+    "saida": "output_tokens",
+    "cache_leitura": "cache_read_input_tokens",
+    "cache_escrita": "cache_creation_input_tokens",
+}
 _FORA_DA_MAQUINA = re.compile(r"[^a-z0-9._-]")  # ASCII: "é" também vira "-"
 
 # Por nome do arquivo (em qualquer pasta): `docs/CONTEXTO.md` também conta.
@@ -333,6 +344,48 @@ def _arquivos_subagentes(transcript_path: str) -> List[str]:
     return [os.path.join(pasta, n) for n in nomes if n.endswith(".jsonl")]
 
 
+class _Tokens:
+    """Tokens por modelo. O transcript repete a mensagem (`message.id`) a cada bloco de conteúdo: conta uma vez,
+    com o maior valor de cada campo (as primeiras linhas podem trazer a saída ainda incompleta)."""
+
+    def __init__(self) -> None:
+        self._mensagens: Dict[str, Tuple[str, Dict[str, int]]] = {}  # id -> (modelo, tokens)
+
+    def registro(self, reg: Dict[str, Any]) -> None:
+        msg = reg.get("message")
+        if reg.get("type") != "assistant" or not isinstance(msg, dict):
+            return
+        modelo, uso = msg.get("model"), msg.get("usage")
+        if not isinstance(uso, dict) or not isinstance(modelo, str) or not _MODELO.fullmatch(modelo):
+            return
+        mid = msg.get("id")
+        if not isinstance(mid, str) or not mid:
+            mid = "sem-id-%d" % len(self._mensagens)
+        _, contagem = self._mensagens.setdefault(mid, (modelo, dict.fromkeys(CAMPOS_TOKENS, 0)))
+        for campo, original in CAMPOS_TOKENS.items():
+            valor = uso.get(original)
+            if type(valor) is int and valor > contagem[campo]:
+                contagem[campo] = valor
+
+    def por_modelo(self) -> Dict[str, Dict[str, int]]:
+        total: Dict[str, Dict[str, int]] = {}
+        for modelo, contagem in self._mensagens.values():
+            if modelo not in total:
+                if len(total) >= MAX_MODELOS:
+                    continue
+                total[modelo] = dict.fromkeys(CAMPOS_TOKENS, 0)
+            for campo, valor in contagem.items():
+                total[modelo][campo] += valor
+        return total
+
+
+def minutos_ativos(horarios: List[datetime]) -> int:
+    """Soma dos intervalos de até 15 min entre eventos seguidos; o intervalo maior é tempo parado e não conta."""
+    ordenados = sorted(horarios)
+    intervalos = ((b - a).total_seconds() for a, b in zip(ordenados, ordenados[1:]))
+    return int(round(sum(i for i in intervalos if i <= MAX_PARADA_S) / 60.0))
+
+
 class _Coleta:
     """Junta arquivos, comandos e commits de um ou mais transcripts.
 
@@ -457,6 +510,8 @@ def resumir(transcript_path: str, cwd: str, session_id: str, reason: str) -> Dic
     raiz, projeto = achar_raiz(cwd)
     orcamento = _Orcamento(LIMITE_TOTAL)
     coleta = _Coleta(raiz)
+    tokens = _Tokens()
+    horarios: List[datetime] = []
     titulo = ""
     inicio: Optional[datetime] = None
     fim: Optional[datetime] = None
@@ -464,6 +519,7 @@ def resumir(transcript_path: str, cwd: str, session_id: str, reason: str) -> Dic
         for reg in _registros(transcript_path, orcamento, com_fim=True):
             d = _data(reg.get("timestamp"))
             if d is not None:
+                horarios.append(d)
                 inicio = d if inicio is None or d < inicio else inicio
                 fim = d if fim is None or d > fim else fim
             if not titulo:
@@ -471,6 +527,7 @@ def resumir(transcript_path: str, cwd: str, session_id: str, reason: str) -> Dic
                 if texto:
                     titulo = tirar_segredos(texto)[:MAX_TITULO]
             coleta.registro(reg)
+            tokens.registro(reg)
 
     if transcript_path:
         for sub in _arquivos_subagentes(transcript_path):
@@ -479,6 +536,11 @@ def resumir(transcript_path: str, cwd: str, session_id: str, reason: str) -> Dic
                 break
             for reg in _registros(sub, orcamento):
                 coleta.registro(reg)
+                tokens.registro(reg)
+                # Subagente trabalhando é tempo ativo, dentro do começo e do fim da sessão.
+                d = _data(reg.get("timestamp"))
+                if d is not None and inicio is not None and fim is not None and inicio <= d <= fim:
+                    horarios.append(d)
 
     duracao = 0
     if inicio is not None and fim is not None:
@@ -494,6 +556,9 @@ def resumir(transcript_path: str, cwd: str, session_id: str, reason: str) -> Dic
         "inicio": inicio.isoformat() if inicio else None,
         "fim": fim.isoformat(),
         "duracao_min": duracao,
+        # Sem nenhum evento com horário (transcript ausente ou ilegível) não há medida: None, não zero.
+        "ativo_min": minutos_ativos(horarios) if horarios else None,
+        "tokens": tokens.por_modelo() if horarios else None,
         "titulo": titulo,
         "arquivos": coleta.arquivos,
         "comandos": coleta.comandos,
