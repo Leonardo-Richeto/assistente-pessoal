@@ -4,15 +4,12 @@ Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é púb
 
 ## Estado em 2026-12-25
 
-- Plano escrito em `SPRINT.md`. Nenhum código mudou e nada foi enfileirado.
-- Suíte no Mac: 1.217 passaram e 66 foram pulados. Comando: `cd servidor && PYTHONPATH=. uv run pytest -q`.
-  Sem `PYTHONPATH=.`, a coleta falha neste Mac.
-- `smartctl` no i7 pede sudo; os CSV do `smartd` são legíveis e bastam para o histórico.
-- A fila só aceita o agente WhatsApp até o B3.
-
-- Decisões respondidas e execução autorizada pelo Leonardo; ver "Decisões" e "Autorização" no `SPRINT.md`.
-- Execução **não iniciada**. Roda num chat próprio, com o prompt abaixo.
-- Só o Leonardo consegue: digitar a senha do sudo no i7 (A1 e o que mais pedir) e usar a chave do age (A3).
+- Execução em andamento. O estado de cada passo está na tabela do `SPRINT.md`; o que foi feito, no `SPRINT_HISTORICO.md`.
+- O código chega ao i7 e à base da fila por `git bundle`. O push está bloqueado no modo automático: fica para o Leonardo.
+- `git archive` e o `tar` do Mac: use `git archive`. O `tar` cria arquivos `._*`, que quebram o Alembic no Linux.
+- Suíte: `cd servidor && PYTHONPATH=. uv run pytest -q -n 6` (SQLite, 1 min) e o Compose de teste (Postgres, 75 s).
+- Na VM há 12 contêineres antigos do agente WhatsApp (`tarefa-att-*`), que ocupam perto de 1,9 GB. Não são desta sprint.
+- Só o Leonardo consegue: a senha do sudo no i7 (A1) e a chave do age (A3).
 
 ## Prompt para o chat de execução
 

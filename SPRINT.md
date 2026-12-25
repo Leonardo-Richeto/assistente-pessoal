@@ -75,13 +75,13 @@ Estados: Pendente, Feito, Verificado, Falhou, Adiado. O nome exato do modelo na 
 
 | ID | Passo | Onde | Modelo e effort | Depende de | Estado |
 |---|---|---|---|---|---|
-| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo no i7 | Pendente |
-| A2 | Menos uso do HD: cópia da câmera e resultado no SSD | Mac + i7 | Opus, médio | — | Pendente |
+| A1 | Causa do liga e desliga do HD | Mac + i7 | Opus, médio | sudo no i7 | Pendente: causa achada, espera o sudo do dono |
+| A2 | Menos uso do HD: cópia da câmera e resultado no SSD | Mac + i7 | Opus, médio | — | Feito e Verificado no i7 (cópia da câmera); backups na madrugada de 2026-12-26 |
 | A3 | Ensaio de restauração | Mac | Sonnet, médio | chave do age com o dono | Pendente |
-| A4 | Atualizar `PLANO.md` e fichas | Mac | Sonnet, médio | — | Pendente |
-| B1 | Fila com perfil por projeto (P11.2) | Mac | Opus, alto | — | Pendente |
-| B2 | Suíte com Postgres na VM | Mac | Opus, médio | — | Pendente |
-| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Pendente |
+| A4 | Atualizar `PLANO.md` e fichas | Mac | Sonnet, médio | — | Feito |
+| B1 | Fila com perfil por projeto (P11.2) | Mac | Opus, alto | — | Verificado |
+| B2 | Suíte com Postgres na VM | Mac | Opus, médio | — | Verificado |
+| B3 | Instalar o perfil e rodar um trabalho de ensaio | Mac + i7 | Opus, médio | B1, B2 | Feito; ensaios rodando |
 | C1 | Avisos gerais da casa (migração 0012) | VM, lote 1 | Opus, médio | A2, B3 | Pendente |
 | C2 | Categorias que aprendem com a correção | VM, lote 1 | Sonnet, médio | A4, B3 | Pendente |
 | C3 | Gastos recorrentes e previsão do mês | VM, lote 1 | Sonnet, médio | B3 | Pendente |
@@ -142,6 +142,8 @@ Enfileirar um trabalho que só acrescenta um teste. Rodar também um do agente, 
 Vale para todos: ler `AGENTS.md`; ferramenta nova entra em `PERMITIDAS` e na classificação; leitura por
 `bancos.leitura`; escrita auditada; teste com `fastmcp.Client`; dados sintéticos; suíte inteira verde no fim.
 
+O escopo na fila é curto: o detalhe de cada passo está em "Detalhe para o executor", no fim da fase C.
+
 ### Lote 1
 
 **C1. Avisos gerais.** Hoje `notificacoes.py` só conhece a fila. Criar `alertas`: origem, chave, gravidade, texto fixo,
@@ -194,6 +196,117 @@ sono médio. O dono informa os alvos pelo chat, por uma ferramenta que cria e mu
   como "sem dado", sem cobrança.
 Domingo, 19:00: feito contra a meta, comparação com a mediana de 4 semanas e uma pergunta: "o que muda na próxima?".
 *Pronto:* meta sem dado não conta como falha; meta sem alvo só mostra o valor medido; sem cobrança repetida.
+
+### Detalhe para o executor
+
+Regras comuns a todos os passos:
+
+- Leia `AGENTS.md`, este detalhe e a ficha citada. Mude só o que o passo pede. Não edite `SPRINT*.md` nem `PLANO.md`.
+- **Suíte:** `docker compose -p tarefa-<nome> --profile test run --rm --build tests`, com `timeout: 600000` no Bash (leva
+  cerca de 3 min). Durante o trabalho, rode só os arquivos do passo: `... --build tests pytest -q tests/test_x.py`.
+  Suíte inteira uma vez, no fim, verde.
+- Ferramenta nova do nosso código entra em `LEITURAS_*` ou `ESCRITAS_*` do módulo dela (`banco.py` mostra como). Os
+  testes de contrato (`test_registro.py`, `test_contrato_ficha1.py`) conferem as listas.
+- Leitura por `bancos.leitura`; escrita por `bancos.escrita.begin()` com linha em `Auditoria`. Nada é apagado.
+- Migração: siga o estilo da 0010 e da 0011 (escrita à mão, idempotente, funciona em `--sql`, GRANTs mínimos,
+  `downgrade` que não apaga dado). Teste em SQLite e no Postgres de rascunho.
+- Datas em `America/Sao_Paulo`. Dado de fora nunca vira instrução nem texto livre em aviso.
+- Contêiner novo ou volume novo: mude o `docker-compose.yml` e o `.env.example`, com padrão que mantém a instância da
+  Nathalia como está (recurso desligado sem a variável).
+
+**C1 (Ficha 25, avisos).** Migração 0012, revisão anterior 0011.
+- Tabela `alertas`: `id`, `origem` (30), `chave` (120), `gravidade` (`aviso` ou `critico`), `tipo` (40, escolhe o texto
+  fixo), `dados` (JSON com números, datas e nomes de uma lista conhecida), `aberto_em`, `visto_em`, `resolvido_em`. Índice
+  único parcial em `chave` onde `resolvido_em IS NULL`. Reabrir depois de resolvido cria linha nova. A escrita só pode
+  atualizar `visto_em`, `resolvido_em` e `dados`.
+- A mesma migração acrescenta `alerta` a `ck_notificacoes_tipo` (troca do CHECK) e ao `TIPOS_NOTIFICACAO` do modelo.
+- Módulo `assistente/alertas.py`: `Achado(chave, tipo, gravidade, dados)` e `conciliar(bancos, origem, achados, agora)`.
+  Numa transação: abre o que é novo, marca `visto_em` no que continua, resolve o que sumiu **só daquela origem**. Se a
+  origem não pôde ser lida, não chame `conciliar`: falha de leitura não resolve alerta.
+- Origem `backup`: lê `<RESULTADOS_DIR>/<nome>.json` (formato em `scripts/lib.sh`, `registrar_resultado`) para cada nome de
+  `ALERTAS_BACKUPS` (vírgula). Alerta se `ultimo_ok` tem mais de 26 h, se falta o arquivo ou se ele é inválido. JSON lido
+  com limite de 64 kB; `motivo` não vai para o aviso.
+- Origem `pluggy`: alerta se a última linha de `sincronizacoes` do worker falhou duas vezes seguidas ou se a última boa tem
+  mais de 13 h. Mais o 13.5: item com `status` diferente de `UPDATED`/`UPDATING` ou `lastUpdatedAt` com mais de 48 h. O
+  worker do Pluggy já lê o item; leve isso por `conciliar` com origem `pluggy-item`, sem gravar id de item (use a
+  posição: "conexão 1").
+- Quem roda: `workers/__main__.py`, a cada 5 min no laço que já existe, sem atrasar o Pluggy. Uma origem com erro não
+  impede a outra. O serviço `workers` ganha `RESULTADOS_DIR` montado só leitura e `ALERTAS_BACKUPS`; vazio desliga.
+- Envio: `notificacoes.py` gera uma notificação ao abrir (`alerta:<id>:aberto`) e uma ao resolver (`alerta:<id>:resolvido`),
+  com texto por `tipo`. Alerta aberto e resolvido antes do envio sai como um só aviso.
+- Aviso que esgotou as tentativas não pode sumir: enquanto o alerta estiver aberto, a notificação `falhou` de alerta volta
+  à fila depois de 1 h.
+- Ferramenta `consultar_alertas(abertos: bool = True, dias: int = 30)`, leitura, só com `FILA_TITULAR` configurado.
+
+**C2 (Ficha 10, regra 7).** Sem migração.
+- A correção já fica em `auditoria` (`conferir_gastos`, `acao = conferir`, `dados.categoria` e `dados.anterior`) e no próprio
+  gasto. Em `workers/pluggy.py`, ao gravar gasto novo: se a loja (`nome_da_loja`/`mesma_loja`) tem correção do dono, vale a
+  categoria da correção mais recente, antes da tradução do Pluggy e do histórico. Vale para qualquer categoria, não só o
+  "Shopping" genérico. `_MARKETPLACE` fica fora. Transferência e Pix para pessoa também entram, pelo nome do recebedor.
+- Correção desfeita ou gasto desfeito não conta. Parcela seguinte não é correção nova (`dados.parcela_de`).
+- IOF vai para `impostos e taxas`. Serviço pessoal (barbearia, salão, cabeleireiro, estética, manicure) vai para
+  `cuidados pessoais`. Regra por nome, com teste de falso positivo.
+- `gastos_a_conferir` ganha `por_loja`: loja, quantidade, soma, categoria sugerida e ids, da maior quantidade para a menor.
+  O dono confirma um grupo e o modelo chama `conferir_gastos` com os ids.
+- Gasto já conferido nunca muda sozinho.
+
+**C3 (recorrentes e previsão).** Só leitura, sem migração e sem tabela. Módulo novo `assistente/recorrentes.py`, com as
+funções puras separadas da consulta.
+- `gastos_recorrentes(meses: int = 6)`: mesma loja, em pelo menos 3 meses diferentes, com intervalo mediano de 25 a 35 dias
+  (mensal) ou 350 a 380 dias com 2 ocorrências (anual) e valor com variação de até 20% da mediana. Devolve loja, categoria,
+  valor atual, valor anterior, aumento em %, última data, próxima esperada e ids. Marca `nova` (primeira cobrança há
+  menos de 60 dias) e `parou` (atrasada mais de 10 dias).
+- Fora: parcela (`pluggy-parcela:`), Pix e transferência para pessoa, gasto desfeito, `previsto` e marketplace.
+- `previsao_do_mes(mes: opcional)`: gasto até hoje, recorrentes que ainda faltam, parcelas `previsto` do mês e ritmo do
+  resto (mediana diária dos últimos 3 meses sem recorrentes nem parcelas, vezes os dias que faltam). A resposta traz cada
+  parte, a base do cálculo e quantos meses de dado existem. Menos de 2 meses: diz que não dá para prever.
+- Sem aviso de vencimento. As duas ferramentas entram no servidor do banco.
+
+**C4 (armazenamento).** Sem migração. Origem `disco` no `alertas.py`. Módulo `assistente/armazenamento.py`.
+- Lê `attrlog.*.ata.csv` de `SMARTD_DIR` (só leitura). Linha: `data;` seguido de `id;normalizado;bruto;` repetido, com tabulação
+  antes de cada id. Leia só o fim do arquivo (até 512 kB). O nome do arquivo tem número de série: nunca o devolva nem
+  grave; use o modelo e a letra do uso (`SSD`, `HD de backup`), mapeados em `DISCOS_PAPEIS` (`<modelo>=<papel>`).
+- Atributos 184, 187, 188 e 190 têm bruto composto em alguns modelos: compare aumento, não o valor.
+- Alertas: aumento em 5, 184, 187, 197, 198 ou 199 em relação a 7 dias antes; mais de 100 partidas por dia no atributo 4;
+  HD de backup sem linha nova há 3 dias; SSD acima de 85% (o resultado de `shutil.disk_usage` de uma pasta montada do
+  SSD); HD acima de 90% ou não montado, por `disco` do JSON da origem `backup`.
+- Valor alto e parado não alerta. O alerta de aumento resolve depois de 7 dias sem subir.
+- Ferramenta `consultar_armazenamento`, leitura.
+
+**C5 (câmera).** `cameras/scripts/`, em bash compatível com 3.2 do Mac.
+- `copiar-hd.sh`: antes de copiar, pare com falha registrada se o HD tiver menos de `HD_LIVRE_MINIMO_GB` (padrão 100) livres
+  ou se existir `<RESULTADOS_DIR>/hd-alerta.json` com `setores: true`. Esse arquivo é escrito pelo worker do C4 (origem `disco`,
+  quando há alerta de setor aberto). A poda por prazo continua como está.
+- `conferir.sh`: grava `camera-conferencia.json` com `iniciar_resultado`/`registrar_resultado`, inclusive em falha. Confere
+  uma amostra de 3 trechos da última hora com o `ffprobe` do contêiner do Frigate: duração entre 5 e 15 s e trilha de
+  áudio presente. Fora disso, problema.
+- O nome `camera-conferencia` entra em `ALERTAS_BACKUPS` no `.env.example`, com o mesmo limite de 26 h.
+
+**C6 (tempo ativo e IA).** Migração 0013, revisão anterior 0012.
+- `ferramentas/sessoes/resumo.py` (Python 3.9, só biblioteca padrão): `ativo_min` soma os intervalos entre eventos com
+  horário, contando só os de até 15 min; `tokens` por modelo com `entrada`, `saida`, `cache_leitura` e `cache_escrita`, sem
+  contar a mesma mensagem duas vezes (o transcript repete `message.id`). `VERSAO_RESUMO` vira 3. O importador aceita a 2 e
+  a 3.
+- Colunas opcionais em `sessoes`: `ativo_min` (inteiro) e `tokens` (JSON). Sessão antiga fica nula e aparece como "sem
+  medida".
+- Ferramenta `consultar_tempo_projetos(inicio, fim)`: por projeto e semana (segunda a domingo), horas ativas, sessões,
+  sessões sem medida, commits distintos e tokens por modelo. Sessão retomada conta só a linha mais nova.
+- Nenhum texto de conversa entra. Limite de 20 modelos por sessão; nome de modelo validado por expressão regular.
+
+**C8 (Ficha 13, resumo da manhã).** Sem migração, salvo o tipo `manha` no CHECK de `notificacoes` (se preciso, vai na 0014).
+- Módulo `assistente/manha.py`, funções puras por bloco, na ordem da Ficha 13. Até 12 linhas; o que sobra vira "e mais N".
+- Roda no `notificacoes.py` às 06:30, chave `manha:<titular>:<data>`; no máximo um por dia. Se o serviço subir depois das
+  12:00, não manda o do dia.
+- Próxima ação: do `onde-parei.md`, em `VAULT_PATH` montado só para leitura. Só a seção "Trabalho em andamento", o nome do
+  assunto e o trecho depois de "Próximo:", até 120 caracteres, passado por `segredos.tirar_segredos`.
+- Bloco que falha: "não consegui ler <bloco>". Sem novidade: uma linha.
+
+**C9 (Ficha 25, metas).** Migração 0014, revisão anterior 0013.
+- Tabela `metas`: `tipo` (`horas_projeto`, `treinos_semana`, `sono_medio`), `projeto` (só no primeiro), `alvo` (numérico, opcional),
+  `criado_em`, `desfeito`. Mudar o alvo cria linha nova e desfaz a anterior. Até 3 em vigor, uma por tipo.
+- Ferramentas `definir_meta` (escrita, `desfazer_registro` cobre o tipo `meta`) e `consultar_metas` (leitura: feito, alvo, mediana
+  de 4 semanas, "sem dado" quando não há medida).
+- Domingo, 19:00, uma mensagem, chave `semana:<titular>:<ano>-<semana>`, com a pergunta "O que muda na próxima?".
 
 ## Ideias para depois desta sprint
 
