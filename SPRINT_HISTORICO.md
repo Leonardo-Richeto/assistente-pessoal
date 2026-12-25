@@ -96,9 +96,9 @@ Um bloco por passo feito, do mais novo para o mais antigo.
 - **Não verificado:** um pedido inteiro pela fila com o aceite novo; o workflow, que só roda depois do push.
 - **Voltar:** `compose.fila.yml.antes-aceite` e `fila-integrador:2`.
 
-## F0 · vault (2026-12-25, 16:29)
+## F0 · vault (2026-12-25, 16:40)
 
-- **Feito:** 8 dos 9 erros da conferência, pelo conector; tags `rede` e `carro` registradas.
-- **Verificado:** conferência repetida no i7 com 1 erro (nome repetido `_vida`, que espera o ok do dono para mover).
+- **Feito:** os 9 erros da conferência; `_vida.md` do projeto virou `_vida-pmesp.md` (por SSH, com o ok do dono); tags `rede` e `carro` registradas.
+- **Verificado:** conferência repetida no i7 com 0 erros.
 - **Marcas desatualizadas:** a falha das 03:35 era da versão antiga do script; à mão, a atual rodou sem erro.
 - **HD, parcial:** nenhuma partida das 14:09 às 16:09.

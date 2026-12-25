@@ -2,17 +2,17 @@
 
 Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é público.
 
-## Estado em 2026-12-25, 16:29
+## Estado em 2026-12-25, 16:40
 
 - Todos os passos estão no ar no i7, com o banco na 0015. O push está em dia e os testes do GitHub passaram.
-- F0 feito, menos um nome repetido. O próximo é o F1, em 2026-12-26, depois das 07:15.
+- F0 feito. O próximo é o F1, em 2026-12-26, depois das 07:15.
 - Falta o fechamento, abaixo. O prompt da execução já rodado está no histórico do Git.
 
 ## Plano do fechamento
 
 | Passo | O quê | Quando | Depende de |
 |---|---|---|---|
-| F0 | Corrigir os 9 erros da conferência do vault | 8 feitos em 2026-12-25; 1 espera o ok | — |
+| F0 | Corrigir os 9 erros da conferência do vault | Feito em 2026-12-25; conferir o relatório de 2026-12-26 | — |
 | F1 | Conferir backups, resumo da manhã e tempo das sessões | 2026-12-26, depois das 07:15 | — |
 | F2 | Ligar os avisos dos outros backups | 2026-12-26 | F1 |
 | F3 | Medir o HD | 2026-12-27, depois das 14:00 | — |
@@ -24,9 +24,7 @@ Passagem entre sessões. Sem dado pessoal, IP ou segredo: o repositório é púb
 ### F0 · Vault, só pelo conector
 O relatório está no i7, em `/srv/assistente/logs/vault-lint/ultimo.md`. Corrija campo faltando, frontmatter quebrado e tag
 fora do registro (registre a tag, se ela fizer sentido). Para o nome repetido, confira os links antes de renomear.
-**Falta:** `_vida.md` existe em `10-projetos/vida/` e em `40-regras/vida/`. Proposta: o do projeto vira `_vida-pmesp.md`. O
-conector bloqueia mover nota; só faça por SSH com o ok do Leonardo. Depois, troque o link em `_projetos`, `acessos-do-vida`,
-`migracao-de-php-7-para-8` e `onde-parei`. Os de `_regras` e `toda-pendencia-vai-para-o-vault` ficam.
+**Feito:** os 9 erros; `_vida.md` do projeto virou `_vida-pmesp.md`, com o ok do Leonardo, e os 4 links foram trocados.
 **Pronto:** o relatório da madrugada seguinte com 0 erros e sem o aviso "não consegui consultar as marcas".
 
 ### F1 · Conferências de 2026-12-26
@@ -84,7 +82,7 @@ Candidatos: P11.3 (projetos do PC do trabalho), arquivar `revisao_fila.py` e `me
 
 ```text
 Feche a sprint do assistente-pessoal, branch sprint-disco-e-dados. Leia AGENTS.md e SPRINT_NOTAS.md e siga o
-"Plano do fechamento", de F1 a F7 (o F0 só tem o nome repetido pendente). Veja a data de hoje e faça todos os passos já liberados por ela. Se faltar
+"Plano do fechamento", de F1 a F7. Confira também o "Pronto" do F0. Veja a data de hoje e faça todos os passos já liberados por ela. Se faltar
 data para um passo, registre e diga quando voltar.
 Está aprovado: F0 a F6, com deploy no i7, atualização da instância da Nathalia, merge na main e a limpeza listada.
 Acesso ao i7: ssh -i ~/.ssh/i7_claude -o BatchMode=yes leonardo@i7.
