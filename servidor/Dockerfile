@@ -26,6 +26,10 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 # Suíte: as dependências de teste e o código montado de fora (o .dockerignore tira os testes da imagem).
 FROM base AS teste
+# rsync: os testes de shell da câmera copiam de verdade (tests/test_scripts_camera.py).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends rsync \
+ && rm -rf /var/lib/apt/lists/*
 RUN uv sync --frozen --no-install-project
 ENV PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
 RUN useradd --create-home --uid 1000 assistente

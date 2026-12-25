@@ -5,11 +5,27 @@
 # voltam ao HD depois de apagados dele. Com PASTA_HD vazia, não faz nada.
 # Para poupar o HD, dia encerrado e já copiado não é relido: fica em <home>/copia-hd-fechados. O resultado de cada
 # rodada vai para o SSD (RESULTADOS_DIR, ver scripts/lib.sh).
+# O backup tem prioridade no HD: com menos de HD_LIVRE_MINIMO_GB (padrão 100) livres, ou com "setores": true em
+# <RESULTADOS_DIR>/hd-alerta.json, não copia nada e registra falha. A poda por prazo roda do mesmo jeito.
 #
 #   CAMERAS_HOME=/srv/cameras cameras/scripts/copiar-hd.sh
 source "$(dirname "$0")/comum.sh"
 
-case "${1:-}" in -h|--help) sed -n '2,9p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
+# Verdadeiro só com "setores": true. Arquivo ausente ou ilegível não para a cópia.
+alerta_de_setores() {  # <arquivo>
+  [ -f "$1" ] || return 1
+  python3 -I - "$1" 2>/dev/null <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        setores = json.loads(f.read(65536)).get("setores")
+except Exception:
+    setores = None
+sys.exit(0 if setores is True else 1)
+PY
+}
+
+case "${1:-}" in -h|--help) sed -n '2,11p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
 descobrir_home
 destino="$(valor_env PASTA_HD)"
 [ -z "$destino" ] || iniciar_resultado cameras "${destino%/}"
@@ -21,6 +37,8 @@ dias="$(valor_env DIAS_HD)"
 origem="$HOME_DIR/gravacoes/recordings"
 [ -d "$origem" ] || falha "sem $origem: o Frigate já gravou?"
 conferir_pasta_hd "$destino"
+minimo="$(valor_env HD_LIVRE_MINIMO_GB)"; minimo="${minimo:-100}"
+[[ "$minimo" =~ ^[0-9]+$ ]] || falha "HD_LIVRE_MINIMO_GB precisa ser um número inteiro."
 mkdir -p "$destino/recordings" || falha "não consegui criar $destino/recordings."
 chmod 700 "$destino" "$destino/recordings"
 
@@ -31,7 +49,21 @@ aberto="$(dia_limite_hd 2)" || falha "não consegui calcular os dias ainda abert
 fechados="$HOME_DIR/copia-hd-fechados"
 touch "$fechados" || falha "não consegui gravar $fechados."
 copiados=0; pulados=0; RESULTADO_BYTES=0
-for dia in $(pastas_de_dia "$origem"); do
+
+resultados="$(valor_env RESULTADOS_DIR)"
+[ -n "$resultados" ] || resultados="$HOME_DIR/resultados"
+livre_kb="$(df -Pk "$destino" | awk 'NR==2 {print $4}')"
+bloqueio=""
+if alerta_de_setores "$resultados/hd-alerta.json"; then
+  bloqueio="cópia parada: alerta de setor no HD (hd-alerta.json)."
+elif ! [[ "$livre_kb" =~ ^[0-9]+$ ]]; then
+  bloqueio="cópia parada: não consegui medir o espaço livre no HD."
+elif [ "$livre_kb" -lt $((10#$minimo * 1024 * 1024)) ]; then
+  bloqueio="cópia parada: HD com menos de $minimo GB livres."
+fi
+
+# Com bloqueio, nenhum dia é copiado; a poda abaixo continua.
+for dia in $([ -n "$bloqueio" ] || pastas_de_dia "$origem"); do
   [[ "$dia" < "$limite" ]] && continue
   # A PASTA_HD (700) protege o que está dentro. -t guarda a hora do arquivo (a conferência mede a idade da cópia
   # por ela); sem --delete: o HD fica com o que o Frigate já apagou do SSD.
@@ -60,3 +92,4 @@ awk -v limite="$limite" '$0 >= limite' "$fechados" >"$fechados.novo" && mv "$fec
 
 livre="$(df -Pk "$destino" | awk 'NR==2 {printf "%.0f", $4 / 1024 / 1024}')"
 log "copiados $copiados dias (desde $limite, UTC), $pulados já fechados; $((RESULTADO_BYTES / 1024 / 1024)) MB novos; apagados do HD: ${apagados[*]:-nenhum}; HD com ${livre:-?} GB livres"
+[ -z "$bloqueio" ] || falha "$bloqueio"

@@ -2,17 +2,21 @@
 # Conferência da câmera (Ficha 18, regra 7). Sai com erro se achar: Frigate fora do ar; câmera sem imagem; última
 # gravação com mais de 10 min; porta além da 8971 ou fora do loopback e do IP de casa; config.yml diferente do
 # repositório; gravações acima de LIMITE_GRAVACOES_GB; disco acima de 85%. Com PASTA_HD (regra 6): cópia mais nova no
-# HD com mais de 130 min, mais pastas de dia que DIAS_HD ou HD acima de 90%.
+# HD com mais de 130 min, mais pastas de dia que DIAS_HD ou HD acima de 90%. Numa amostra de 3 trechos da última hora:
+# duração fora de 5 a 15 s ou sem áudio. O resultado vai para <RESULTADOS_DIR>/camera-conferencia.json.
 #
 #   CAMERAS_HOME=/srv/cameras cameras/scripts/conferir.sh
 source "$(dirname "$0")/comum.sh"
 
-case "${1:-}" in -h|--help) sed -n '2,6p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
+case "${1:-}" in -h|--help) sed -n '2,7p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
 descobrir_home
+hd="$(valor_env PASTA_HD)"; hd="${hd%/}"
+iniciar_resultado camera-conferencia "$hd"
 conferir_env
 
 erros=0
-problema() { echo "$NOME_SCRIPT: PROBLEMA: $*"; erros=1; }
+problemas=""
+problema() { echo "$NOME_SCRIPT: PROBLEMA: $*"; erros=1; problemas="${problemas:+$problemas; }$*"; }
 
 versao="$(api version)"
 [ -n "$versao" ] || problema "o Frigate não responde (docker compose logs frigate)."
@@ -34,8 +38,35 @@ limite_gb="$(valor_env LIMITE_GRAVACOES_GB)"
 uso="$(df -P "$HOME_DIR/gravacoes" | awk 'NR==2 {gsub("%", "", $5); print $5}')"
 limite="${CAMERAS_LIMITE_DISCO:-85}"  # só para teste num disco já cheio (Mac)
 [ -n "$uso" ] && [ "$uso" -le "$limite" ] || problema "disco com ${uso:-?}% de uso (limite $limite%)."
-linha="$(conferir_porta)" || { echo "$NOME_SCRIPT: PROBLEMA: $linha"; erros=1; }
-hd="$(valor_env PASTA_HD)"; hd="${hd%/}"
+linha="$(conferir_porta)" || problema "$linha"
+
+# Amostra: o primeiro, o do meio e o último trecho da última hora. O de menos de 1 min pode estar sendo gravado; sem
+# trecho nenhum, quem acusa é a idade da última gravação, acima.
+amostra="$(find "$HOME_DIR/gravacoes/recordings" -name '*.mp4' -mmin -60 -mmin +1 2>/dev/null | sort \
+  | awk '{t[NR] = $0} END {if (NR) print t[1]; if (NR > 2) print t[int((NR + 1) / 2)]; if (NR > 1) print t[NR]}')"
+trechos=0
+while IFS= read -r arquivo; do
+  [ -n "$arquivo" ] || continue
+  trechos=$((trechos + 1))
+  rel="${arquivo#"$HOME_DIR/gravacoes/"}"
+  # ffprobe da imagem do Frigate (mesmo caminho do juntar.sh). Sem </dev/null, o exec engoliria a lista do laço.
+  defeito="$(dc exec -T frigate /usr/lib/ffmpeg/7.0/bin/ffprobe -v error \
+    -show_entries format=duration:stream=codec_type -of json "/media/frigate/$rel" </dev/null 2>/dev/null \
+    | python3 -I -c '
+import json, sys
+try:
+    dados = json.load(sys.stdin)
+    duracao = float(dados["format"]["duration"])
+    audio = any(s.get("codec_type") == "audio" for s in dados["streams"])
+except Exception:
+    print("não pôde ser lido pelo ffprobe")
+else:
+    defeitos = [] if 5 <= duracao <= 15 else [f"com duração de {duracao:.0f} s (esperado 5 a 15)"]
+    defeitos += [] if audio else ["sem áudio"]
+    print(" e ".join(defeitos))')"
+  [ -z "$defeito" ] || problema "trecho $rel $defeito."
+done <<<"$amostra"
+
 linha_hd="HD desligado"
 if [ -n "$hd" ]; then
   if [ -d "$hd/recordings" ]; then
@@ -51,6 +82,6 @@ if [ -n "$hd" ]; then
     problema "sem $hd/recordings: a cópia para o HD nunca rodou."
   fi
 fi
-log "frigate ${versao:-?}; câmera ${fps:-?} fps; última gravação há ${m:-?} min; gravações $gb GB; disco ${uso:-?}%; $linha_hd; $linha"
-[ "$erros" -eq 0 ] || { aviso "Ficha 18 violada (veja acima)."; exit 1; }
+log "frigate ${versao:-?}; câmera ${fps:-?} fps; última gravação há ${m:-?} min; gravações $gb GB; disco ${uso:-?}%; $trechos trechos conferidos; $linha_hd; $linha"
+[ "$erros" -eq 0 ] || { ULTIMA_FALHA="$problemas"; aviso "Ficha 18 violada (veja acima)."; exit 1; }
 log "ok"
