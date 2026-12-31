@@ -51,12 +51,18 @@ go2rtc:
 cameras:
   frente:
     ffmpeg:
-      # Ficha 18, regra 3: vídeo e áudio (AAC) copiados como vêm da câmera, sem converter.
+      # Ficha 18, regra 3: vídeo copiado como vem da câmera; áudio refeito em AAC. É o preset-record-generic-audio-aac
+      # mais o aresample, que preenche os buracos do áudio.
       output_args:
-        record: preset-record-generic-audio-copy
+        record: >-
+          -f segment -segment_time 10 -segment_format mp4 -reset_timestamps 1 -strftime 1
+          -c:v copy -c:a aac -af aresample=async=1
       inputs:
+        # É o preset-rtsp-restream mais o relógio do i7. Quando a câmera reconecta, o relógio dela muda de base e o
+        # go2rtc não derruba o ffmpeg: com o relógio da câmera, os trechos saíam com um só pacote de áudio e o painel
+        # travava (2026-12-18 a 31). Só converter o áudio não resolve (simulado em 2026-12-31).
         - path: rtsp://127.0.0.1:8554/frente
-          input_args: preset-rtsp-restream
+          input_args: -rtsp_transport tcp -timeout 10000000 -use_wallclock_as_timestamps 1
           roles: [record]
         - path: rtsp://127.0.0.1:8554/frente_sub
           input_args: preset-rtsp-restream

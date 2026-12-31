@@ -3,12 +3,13 @@
 # gravação com mais de 10 min; porta além da 8971 ou fora do loopback e do IP de casa; config.yml diferente do
 # repositório; gravações acima de LIMITE_GRAVACOES_GB; disco acima de 85%. Com PASTA_HD (regra 6): cópia mais nova no
 # HD com mais de 130 min, mais pastas de dia que DIAS_HD ou HD acima de 90%. Numa amostra de 3 trechos da última hora:
-# duração fora de 5 a 15 s ou sem áudio. O resultado vai para <RESULTADOS_DIR>/camera-conferencia.json.
+# duração fora de 5 a 15 s, sem áudio ou com áudio falho (menos de 5 pacotes por segundo; o normal é ~15).
+# O resultado vai para <RESULTADOS_DIR>/camera-conferencia.json.
 #
 #   CAMERAS_HOME=/srv/cameras cameras/scripts/conferir.sh
 source "$(dirname "$0")/comum.sh"
 
-case "${1:-}" in -h|--help) sed -n '2,7p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
+case "${1:-}" in -h|--help) sed -n '2,8p' "$0"; exit 0 ;; "") ;; *) falha "opção desconhecida: $1" ;; esac
 descobrir_home
 hd="$(valor_env PASTA_HD)"; hd="${hd%/}"
 iniciar_resultado camera-conferencia "$hd"
@@ -51,18 +52,21 @@ while IFS= read -r arquivo; do
   rel="${arquivo#"$HOME_DIR/gravacoes/"}"
   # ffprobe da imagem do Frigate (mesmo caminho do juntar.sh). Sem </dev/null, o exec engoliria a lista do laço.
   defeito="$(dc exec -T frigate /usr/lib/ffmpeg/7.0/bin/ffprobe -v error \
-    -show_entries format=duration:stream=codec_type -of json "/media/frigate/$rel" </dev/null 2>/dev/null \
+    -show_entries format=duration:stream=codec_type,nb_frames -of json "/media/frigate/$rel" </dev/null 2>/dev/null \
     | python3 -I -c '
 import json, sys
 try:
     dados = json.load(sys.stdin)
     duracao = float(dados["format"]["duration"])
-    audio = any(s.get("codec_type") == "audio" for s in dados["streams"])
+    audio = [int(s.get("nb_frames") or 0) for s in dados["streams"] if s.get("codec_type") == "audio"]
 except Exception:
     print("não pôde ser lido pelo ffprobe")
 else:
     defeitos = [] if 5 <= duracao <= 15 else [f"com duração de {duracao:.0f} s (esperado 5 a 15)"]
-    defeitos += [] if audio else ["sem áudio"]
+    if not audio:
+        defeitos.append("sem áudio")
+    elif max(audio) < 5 * min(duracao, 15):
+        defeitos.append(f"com áudio falho ({max(audio)} pacotes)")
     print(" e ".join(defeitos))')"
   [ -z "$defeito" ] || problema "trecho $rel $defeito."
 done <<<"$amostra"

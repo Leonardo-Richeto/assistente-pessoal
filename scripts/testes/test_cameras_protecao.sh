@@ -93,7 +93,7 @@ confere "HD_LIVRE_MINIMO_GB inválido é recusado" "1 1" "$codigo $(campo camera
 cp "$PASTA/env.base" "$H/.env"
 
 # ---------------- conferir.sh ----------------
-bom='{"streams": [{"codec_type": "video"}, {"codec_type": "audio"}], "format": {"duration": "10.0"}}'
+bom='{"streams": [{"codec_type": "video"}, {"codec_type": "audio", "nb_frames": "156"}], "format": {"duration": "10.0"}}'
 trecho() {  # <nome> <conteúdo> <minutos atrás>
   printf '%s' "$2" >"$REC/2026-12-21/10/frente/$1"
   python3 -c 'import os,sys,time; t = time.time() - 60 * int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' \
@@ -126,6 +126,13 @@ confere "sem áudio: falha" "1 1" "$codigo $(achou '.*sem áudio')"
 confere "falha grava o resultado e guarda o último bom" "False $ultimo_bom" \
   "$(campo camera-conferencia ok) $(campo camera-conferencia ultimo_ok)"
 confere "falha grava o motivo" "1" "$(campo camera-conferencia motivo | grep -c 'sem áudio')"
+
+for caso in "1 1" "49 1" "50 0"; do
+  set -- $caso
+  limpar; trecho 01.00.mp4 "${bom/156/$1}" 5
+  conferir
+  confere "áudio com $1 pacotes em 10 s" "$2 $2" "$codigo $(achou '.*áudio falho')"
+done
 
 limpar; trecho 01.00.mp4 'quebrado' 5
 conferir

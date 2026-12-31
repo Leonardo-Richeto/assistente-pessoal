@@ -851,7 +851,7 @@ não roda durante o envio; depois, uma janela longa processa tudo. O `.zip` é b
 ### Câmera (11) — Frigate no i7
 
 Ficha 18: Frigate grava a câmera da frente no SSD (`/srv/cameras`), 2 dias contínuos e 30 dias dos trechos com
-pessoa, vídeo e áudio sem converter; cópia de 15 dias no HD (`/srv/backup-hd/cameras`, C5). Projeto Docker Compose próprio (`cameras/`). Painel só na porta 8971, com login
+pessoa, vídeo sem converter e áudio refeito em AAC; cópia de 15 dias no HD (`/srv/backup-hd/cameras`, C5). Projeto Docker Compose próprio (`cameras/`). Painel só na porta 8971, com login
 e HTTPS de certificado próprio, no loopback e no IP de casa do i7. **Antes:** IP da câmera reservado no DHCP do
 roteador (o MAC da interface em uso) e ~1,5 GB livres para a imagem.
 
@@ -919,7 +919,7 @@ A senha da câmera vai no `.env` já no formato de URL (`#` vira `%23`). IP e se
   falha em `cameras.json`. O mesmo vale com `"setores": true` em `<RESULTADOS_DIR>/hd-alerta.json` (arquivo ausente ou
   ilegível não para a cópia). A poda por prazo continua.
 - `conferir.sh` grava `camera-conferencia.json` e confere com o `ffprobe` 3 trechos da última hora (5 a 15 s, com
-  áudio). Para o aviso, inclua `camera-conferencia` no `ALERTAS_BACKUPS` do assistente ([ALERTAS.md](ALERTAS.md)): sem
+  pelo menos 5 pacotes de áudio por segundo). Para o aviso, inclua `camera-conferencia` no `ALERTAS_BACKUPS` do assistente ([ALERTAS.md](ALERTAS.md)): sem
   conferência boa há mais de 26 h, abre alerta.
 - O `RESULTADOS_DIR` da câmera precisa ser a mesma pasta do assistente, onde estão os resultados lidos pelos avisos e o
   `hd-alerta.json`.

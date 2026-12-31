@@ -1717,7 +1717,8 @@ Leonardo cola o texto na próxima vez que precisar mexer no Projeto (não é urg
    secundário) e repassa às telas do painel.
 2. **O app Mibo continua funcionando.** O i7 só lê o vídeo; não muda nada na câmera.
 3. **Gravação contínua por 2 dias no SSD** (5 até 2026-12-14; 6 até 2026-12-16; 4 até 2026-12-22) e **trechos com pessoa por 30 dias**, no SSD (~31 GB de contínuo, a ~15,5 GB por dia medidos em 2026-12-10 a 12). Depois disso, o Frigate apaga sozinho.
-   O vídeo e o áudio são copiados como vêm da câmera, sem converter. O áudio é gravado (Leonardo, 2026-11-22).
+   O vídeo é copiado como vem da câmera, sem converter. O áudio é gravado (Leonardo, 2026-11-22) e refeito em AAC na
+   gravação (Leonardo, 2026-12-31), com a hora do i7: a hora da câmera muda quando ela reconecta e travava o painel.
 4. **Detecção só de pessoa**, no stream secundário (baixa resolução), na CPU ou na GPU integrada do i7.
 5. **Acesso:** painel com login na rede de casa; pelo Tailscale num passo próprio (11.4). Nada na internet, sem Funnel.
 6. **Cópia de 15 dias no HD** (Leonardo, 2026-12-22; troca o "sem backup"). De hora em hora, `copiar-hd.sh` copia as
