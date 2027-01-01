@@ -7,3 +7,6 @@ vazio/
 inventario-*.md
 
 .DS_Store
+
+# Galaxy S10: fotos pessoais e scripts locais, nunca versionar
+/s10/
