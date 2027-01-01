@@ -78,6 +78,8 @@ class Config(BaseSettings):
     # Controle do i7 (Ficha 23). Só na instância do Leonardo; vazio = sem as ferramentas do i7.
     controle_url: str = ""
     controle_token: str = ""
+    # Pasta com ferramentas que moram só nesta máquina (locais.py). Vazio = nenhuma.
+    ferramentas_locais: str = ""
     fila_enfileirar: bool = False
     # Pausar, retomar, cancelar e responder pendência pela MCP (controle_fila.py). Desligado por padrão.
     fila_controlar: bool = False
